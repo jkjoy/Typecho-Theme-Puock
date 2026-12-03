@@ -49,18 +49,211 @@ function parse_smiley_shortcode($content) {
 }
 
 /**
+ * 剥离回复可见短代码（用于摘要/海报等预览场景）
+ */
+function puock_strip_reply_shortcode($content)
+{
+    return preg_replace('/\[reply\][\s\S]*?\[\/reply\]/i', '', (string)$content);
+}
+
+/**
+ * 校验下载链接安全性（仅允许 http/https 或站内相对路径）
+ */
+function puock_is_safe_download_url($url)
+{
+    $url = trim((string)$url);
+    if ($url === '' || preg_match('/[\x00-\x1F\x7F]/', $url)) {
+        return false;
+    }
+    if (preg_match('#^//#', $url)) {
+        return true;
+    }
+    if (preg_match('#^[a-z][a-z0-9+.-]*:#i', $url)) {
+        $parts = @parse_url($url);
+        if (!is_array($parts)) {
+            return false;
+        }
+        $scheme = strtolower((string)($parts['scheme'] ?? ''));
+        return in_array($scheme, ['http', 'https'], true) && filter_var($url, FILTER_VALIDATE_URL) !== false;
+    }
+    return true;
+}
+
+/**
+ * 渲染下载卡片 HTML
+ */
+function puock_render_download_shortcode($file, $size, $url)
+{
+    $safeUrl = puock_is_safe_download_url($url) ? $url : '#';
+    return '<div class="p-block p-down-box">'
+        . '<div class="mb15"><i class="fa fa-file-zipper"></i>&nbsp;<span> 文件名称：' . htmlspecialchars((string)$file, ENT_QUOTES, 'UTF-8') . '</span></div>'
+        . '<div class="mb15"><i class="fa fa-download"></i>&nbsp;<span> 文件大小：' . htmlspecialchars((string)$size, ENT_QUOTES, 'UTF-8') . '</span></div>'
+        . '<div class="mb15"><i class="fa-regular fa-bell"></i>&nbsp;<span> 下载声明：本站部分资源来自于网络收集，若侵犯了你的隐私或版权，请及时联系我们删除有关信息。</span></div>'
+        . '<div><i class="fa fa-link"></i><span> 下载地址：<a href="' . htmlspecialchars($safeUrl, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer nofollow">点此下载</a> </span></div></div>';
+}
+
+function puock_reply_cookie_secret()
+{
+    $secret = '';
+    try {
+        $secret = (string)Helper::options()->secret;
+    } catch (Throwable $e) {
+        $secret = '';
+    }
+    if ($secret === '' && function_exists('puock_timthumb_get_key')) {
+        $secret = puock_timthumb_get_key();
+    }
+    return hash('sha256', 'puock-reply|' . $secret);
+}
+
+function puock_issue_reply_cookie($cid, $coid)
+{
+    $cid = (int)$cid;
+    $coid = (int)$coid;
+    if ($cid <= 0 || $coid <= 0) {
+        return;
+    }
+    $secret = puock_reply_cookie_secret();
+    $sig = substr(hash_hmac('sha256', $cid . '|' . $coid, $secret), 0, 24);
+    $newToken = $cid . ':' . $coid . ':' . $sig;
+
+    $raw = isset($_COOKIE['puock_reply_tokens']) ? (string)$_COOKIE['puock_reply_tokens'] : '';
+    $tokens = $raw !== '' ? array_filter(explode(',', $raw)) : [];
+    $filtered = [];
+    foreach ($tokens as $item) {
+        if (!str_starts_with($item, $cid . ':')) {
+            $filtered[] = $item;
+        }
+    }
+    $filtered[] = $newToken;
+    if (count($filtered) > 20) {
+        $filtered = array_slice($filtered, -20);
+    }
+    $value = implode(',', $filtered);
+    $_COOKIE['puock_reply_tokens'] = $value;
+    if (!headers_sent()) {
+        $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
+            || ((int)($_SERVER['SERVER_PORT'] ?? 0) === 443);
+        @setcookie('puock_reply_tokens', $value, [
+            'expires' => time() + 86400 * 30,
+            'path' => '/',
+            'httponly' => true,
+            'samesite' => 'Lax',
+            'secure' => $isHttps,
+        ]);
+    }
+}
+
+function puock_on_finish_comment($commentWidget)
+{
+    if (!is_object($commentWidget)) {
+        return;
+    }
+    $cid = (int)($commentWidget->cid ?? 0);
+    $coid = (int)($commentWidget->coid ?? 0);
+    if ($cid > 0 && $coid > 0) {
+        puock_issue_reply_cookie($cid, $coid);
+    }
+}
+
+function puock_can_view_reply($widget)
+{
+    $isArchive = (class_exists('Widget_Archive') && $widget instanceof Widget_Archive)
+        || (class_exists('\Typecho\Widget\Archive') && $widget instanceof \Typecho\Widget\Archive);
+
+    if (!$isArchive || !method_exists($widget, 'is') || !$widget->is('single')) {
+        return false;
+    }
+
+    $cid = isset($widget->cid) ? (int)$widget->cid : 0;
+    if ($cid <= 0) {
+        return false;
+    }
+
+    $user = \Typecho\Widget::widget('Widget_User');
+    $db = Typecho_Db::get();
+
+    if (isset($user->hasLogin) && $user->hasLogin) {
+        if (method_exists($user, 'pass') && $user->pass('editor', true)) {
+            return true;
+        }
+        $uid = isset($user->uid) ? (int)$user->uid : 0;
+        if ($uid > 0 && isset($widget->authorId) && (int)$widget->authorId === $uid) {
+            return true;
+        }
+        $mail = isset($user->mail) ? (string)$user->mail : '';
+        $query = $db->select('coid')->from('table.comments')
+            ->where('cid = ?', $cid)
+            ->where('status = ?', 'approved');
+        if ($uid > 0 && $mail !== '') {
+            $query->where('(authorId = ? OR mail = ?)', $uid, $mail);
+        } elseif ($uid > 0) {
+            $query->where('authorId = ?', $uid);
+        } else {
+            $query->where('mail = ?', $mail);
+        }
+        return (bool)$db->fetchRow($query->limit(1));
+    }
+
+    $rawCookie = isset($_COOKIE['puock_reply_tokens']) ? (string)$_COOKIE['puock_reply_tokens'] : '';
+    if ($rawCookie === '') {
+        return false;
+    }
+
+    $secret = puock_reply_cookie_secret();
+    foreach (explode(',', $rawCookie) as $token) {
+        $parts = explode(':', trim($token), 3);
+        if (count($parts) !== 3) {
+            continue;
+        }
+        [$tCid, $tCoid, $tSig] = $parts;
+        if (!ctype_digit($tCid) || !ctype_digit($tCoid) || !preg_match('/^[0-9a-f]{24}$/', $tSig)) {
+            continue;
+        }
+        if ((int)$tCid !== $cid) {
+            continue;
+        }
+        $expected = substr(hash_hmac('sha256', (int)$tCid . '|' . (int)$tCoid, $secret), 0, 24);
+        if (!hash_equals($expected, $tSig)) {
+            continue;
+        }
+        $approved = $db->fetchRow(
+            $db->select('coid')
+                ->from('table.comments')
+                ->where('coid = ?', (int)$tCoid)
+                ->where('cid = ?', $cid)
+                ->where('status = ?', 'approved')
+                ->limit(1)
+        );
+        if ($approved) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * 短代码实现
  */
 function get_article_info($atts)
 {
     $default_atts = array('id' => '');
     $atts = array_merge($default_atts, $atts);
-    $db = Typecho_Db::get();
-    if (!empty($atts['id'])) {
-        $post = $db->fetchRow($db->select()->from('table.contents')->where('cid = ?', $atts['id'])->limit(1));
-    } else {
+    $cid = isset($atts['id']) ? (int)$atts['id'] : 0;
+    if ($cid <= 0) {
         return '请提供文章ID';
     }
+    $db = Typecho_Db::get();
+    $post = $db->fetchRow(
+        $db->select()
+            ->from('table.contents')
+            ->where('cid = ?', $cid)
+            ->where('type = ?', 'post')
+            ->where('status = ?', 'publish')
+            ->where('password IS NULL')
+            ->limit(1)
+    );
     if (!$post) {
         return '未找到文章';
     }
@@ -77,14 +270,14 @@ function get_article_info($atts)
         $permalink = Typecho_Router::url('post', $post, $options->index);
     }
 
-    $title = isset($post['title']) ? htmlspecialchars($post['title']) : '无标题';
+    $title = isset($post['title']) ? htmlspecialchars((string)$post['title'], ENT_QUOTES, 'UTF-8') : '无标题';
     $summary = get_article_summary($post);
 
     $output = '<blockquote class="article-quote">';
     $output .= '<div class="t-lg t-line-1">';
-    $output .= '<a class="a-link" title="' . $title . '" href="' . $permalink . '" target="_blank">' . $title . '</a>';
+    $output .= '<a class="a-link" title="' . $title . '" href="' . htmlspecialchars((string)$permalink, ENT_QUOTES, 'UTF-8') . '" target="_blank">' . $title . '</a>';
     $output .= '</div>';
-    $output .= '<div class="t-md c-sub text-2line">' . htmlspecialchars($summary) . '</div>';
+    $output .= '<div class="t-md c-sub text-2line">' . htmlspecialchars((string)$summary, ENT_QUOTES, 'UTF-8') . '</div>';
     $output .= '</blockquote>';
 
     return $output;
@@ -226,7 +419,7 @@ class ContentFilter  {
         // Step 2: 执行现有的短代码处理
         // GitHub 短代码替换
         $content = preg_replace_callback('/\[github=([\w\-\.]+\/[\w\-\.]+)\]/i', function($matches) {
-            $repo = htmlspecialchars($matches[1]);
+            $repo = htmlspecialchars($matches[1], ENT_QUOTES, 'UTF-8');
             return '<div class="github-card text-center" data-repo="' . $repo . '"><div class="spinner-grow text-primary"></div></div>';
         }, $content);
 
@@ -236,7 +429,7 @@ class ContentFilter  {
         $githubScanContent = preg_replace_callback(
             '#https://github\.com/([\w\-\.]+/[\w\-\.]+)(?=[\s\.,;:!\?\)\]\}\"\'\n]|$)#i',
             function($matches) {
-                $repo = htmlspecialchars($matches[1]);
+                $repo = htmlspecialchars($matches[1], ENT_QUOTES, 'UTF-8');
                 return '<div class="github-card text-center" data-repo="' . $repo . '"><div class="spinner-grow text-primary"></div></div>';
             },
             $githubScanContent
@@ -275,12 +468,12 @@ class ContentFilter  {
 
         // 懒加载图片替换
         $themeUrl = Helper::options()->themeUrl;
-        $loadSvg = $themeUrl . '/assets/img/load.svg';
-        $title = isset($widget->title) ? htmlspecialchars($widget->title) : '';
+        $loadSvg = htmlspecialchars((string)$themeUrl . '/assets/img/load.svg', ENT_QUOTES, 'UTF-8');
+        $title = isset($widget->title) ? htmlspecialchars((string)$widget->title, ENT_QUOTES, 'UTF-8') : '';
         $content = preg_replace_callback(
-            '/<img\s+[^>]*src=["\"]([^"\"]+\.(?:jpg|jpeg|png|webp))["\"][^>]*>/i',
+            '/<img\s+[^>]*src=["\']([^"\']+\.(?:jpg|jpeg|png|webp))["\'][^>]*>/i',
             function($matches) use ($title, $loadSvg) {
-                $imgUrl = $matches[1];
+                $imgUrl = htmlspecialchars($matches[1], ENT_QUOTES, 'UTF-8');
                 return '<img title="' . $title . '" alt="' . $title . '" decoding="async" data-src="' . $imgUrl . '" data-lazy="true" src="' . $loadSvg . '" />';
             },
             $content
@@ -295,23 +488,19 @@ class ContentFilter  {
                 $body = $matches[3];
                 $collapseIndex++;
                 $uniqid = 'collapse-' . mt_rand(100,999) . '-' . $collapseIndex;
-                return '<div class="pk-sc-collapse"><a class="btn btn-primary btn-sm" data-bs-toggle="collapse" href="#' . $uniqid . '" role="button" aria-expanded="false" aria-controls="' . $uniqid . '"><i class="fa fa-angle-up"></i>&nbsp;' . htmlspecialchars($title) . '</a></div><div class="collapse" id="' . $uniqid . '">' . $body . '</div>';
+                return '<div class="pk-sc-collapse"><a class="btn btn-primary btn-sm" data-bs-toggle="collapse" href="#' . $uniqid . '" role="button" aria-expanded="false" aria-controls="' . $uniqid . '"><i class="fa fa-angle-up"></i>&nbsp;' . htmlspecialchars((string)$title, ENT_QUOTES, 'UTF-8') . '</a></div><div class="collapse" id="' . $uniqid . '">' . $body . '</div>';
             },
             $content
         );
 
         // download 短代码
         $content = preg_replace_callback(
-            '/\[download\s+file=(?:\'([^\']*)\'|\"([^\"]*)\")\s+size=(?:\'([^\']*)\'|\"([^\"]*)\")\](.*?)\[\/download\]/is',
+            '/\[download\s+file=(?:\'([^\']*)\'|"([^"]*)")\s+size=(?:\'([^\']*)\'|"([^"]*)")\](.*?)\[\/download\]/is',
             function($matches) {
                 $file = $matches[1] !== '' ? $matches[1] : $matches[2];
                 $size = $matches[3] !== '' ? $matches[3] : $matches[4];
                 $url = self::extractUrl($matches[5]);
-                return '<div class="p-block p-down-box">'
-                    . "<div class='mb15'><i class='fa fa-file-zipper'></i>&nbsp;<span> 文件名称：" . htmlspecialchars($file) . "</span></div>"
-                    . "<div class='mb15'><i class='fa fa-download'></i>&nbsp;<span> 文件大小：" . htmlspecialchars($size) . "</span></div>"
-                    . "<div class='mb15'><i class='fa-regular fa-bell'></i>&nbsp;<span> 下载声明：本站部分资源来自于网络收集，若侵犯了你的隐私或版权，请及时联系我们删除有关信息。</span></div>"
-                    . "<div><i class='fa fa-link'></i><span> 下载地址：<a href='" . htmlspecialchars($url) . "' target='_blank'>点此下载</a> </span></div></p></div>";
+                return puock_render_download_shortcode($file, $size, $url);
             },
             $content
         );
@@ -320,39 +509,10 @@ class ContentFilter  {
         $content = preg_replace_callback(
             '/\[reply\](.*?)\[\/reply\]/is',
             function($matches) use ($widget) {
-                $show = false;
-                // 兼容 Typecho 1.3.0 的 Widget 类检查
-                $isArchive = (class_exists('Widget_Archive') && $widget instanceof Widget_Archive) || 
-                           (class_exists('\Typecho\Widget\Archive') && $widget instanceof \Typecho\Widget\Archive);
-                
-                if ($isArchive && method_exists($widget, 'is') && $widget->is('single')) {
-                    $user = \Typecho\Widget::widget('Widget_User');
-                    $db = Typecho_Db::get();
-                    if (isset($user->hasLogin) && $user->hasLogin) {
-                        $hasComment = $db->fetchRow($db->select()->from('table.comments')
-                            ->where('cid = ?', isset($widget->cid) ? $widget->cid : 0)
-                            ->where('mail = ?', isset($user->mail) ? $user->mail : '')
-                            ->where('status = ?', 'approved')
-                        );
-                        if ($hasComment) $show = true;
-                    } else {
-                        $ip = '';
-                        if (method_exists($widget, 'request') && $widget->request) {
-                            $ip = method_exists($widget->request, 'getIp') ? $widget->request->getIp() : '';
-                        }
-                        $hasComment = $db->fetchRow($db->select()->from('table.comments')
-                            ->where('cid = ?', isset($widget->cid) ? $widget->cid : 0)
-                            ->where('status = ?', 'approved')
-                            ->where('ip = ?', $ip)
-                        );
-                        if ($hasComment) $show = true;
-                    }
-                }
-                if ($show) {
+                if (puock_can_view_reply($widget)) {
                     return '<div class="reply-visible">' . $matches[1] . '</div>';
-                } else {
-                    return "<div class='alert alert-primary alert-outline'><span class='c-sub fs14'><i class='fa-regular fa-eye'></i>&nbsp; 此处含有隐藏内容，请提交评论并审核通过刷新后即可查看！</span></div>";
                 }
+                return '<div class="alert alert-primary alert-outline"><span class="c-sub fs14"><i class="fa-regular fa-eye"></i>&nbsp; 此处含有隐藏内容，请提交评论并审核通过刷新后即可查看！</span></div>';
             },
             $content
         );
@@ -428,7 +588,7 @@ class ContentFilter  {
 
         // GitHub 短代码与直链
         $content = preg_replace_callback('/\[github=([\w\-\.]+\/[\w\-\.]+)\]/i', function($matches) {
-            $repo = htmlspecialchars($matches[1]);
+            $repo = htmlspecialchars($matches[1], ENT_QUOTES, 'UTF-8');
             return '<div class="github-card text-center" data-repo="' . $repo . '"><div class="spinner-grow text-primary"></div></div>';
         }, $content);
 
@@ -439,7 +599,7 @@ class ContentFilter  {
         $githubScanContent = preg_replace_callback(
             '#<a\s+href="https://github\.com/([\w\-\.]+/[\w\-\.]+)"[^>]*>https://github\.com/[\w\-\.]+/[\w\-\.]+</a>#i',
             function($matches) {
-                $repo = htmlspecialchars($matches[1]);
+                $repo = htmlspecialchars($matches[1], ENT_QUOTES, 'UTF-8');
                 return '<div class="github-card text-center" data-repo="' . $repo . '"><div class="spinner-grow text-primary"></div></div>';
             },
             $githubScanContent
@@ -485,23 +645,19 @@ class ContentFilter  {
                 $body = $matches[3];
                 $collapseIndex++;
                 $uniqid = 'collapse-' . mt_rand(100,999) . '-' . $collapseIndex;
-                return '<div class="pk-sc-collapse"><a class="btn btn-primary btn-sm" data-bs-toggle="collapse" href="#' . $uniqid . '" role="button" aria-expanded="false" aria-controls="' . $uniqid . '"><i class="fa fa-angle-up"></i>&nbsp;' . htmlspecialchars($title) . '</a></div><div class="collapse" id="' . $uniqid . '">' . $body . '</div>';
+                return '<div class="pk-sc-collapse"><a class="btn btn-primary btn-sm" data-bs-toggle="collapse" href="#' . $uniqid . '" role="button" aria-expanded="false" aria-controls="' . $uniqid . '"><i class="fa fa-angle-up"></i>&nbsp;' . htmlspecialchars((string)$title, ENT_QUOTES, 'UTF-8') . '</a></div><div class="collapse" id="' . $uniqid . '">' . $body . '</div>';
             },
             $content
         );
 
         // download 短代码
         $content = preg_replace_callback(
-            '/\[download\s+file=(?:\'([^\']*)\'|\"([^\"]*)\")\s+size=(?:\'([^\']*)\'|\"([^\"]*)\")\](.*?)\[\/download\]/is',
+            '/\[download\s+file=(?:\'([^\']*)\'|"([^"]*)")\s+size=(?:\'([^\']*)\'|"([^"]*)")\](.*?)\[\/download\]/is',
             function($matches) {
                 $file = $matches[1] !== '' ? $matches[1] : $matches[2];
                 $size = $matches[3] !== '' ? $matches[3] : $matches[4];
                 $url = self::extractUrl($matches[5]);
-                return '<div class="p-block p-down-box">'
-                    . "<div class='mb15'><i class='fa fa-file-zipper'></i>&nbsp;<span> 文件名称：" . htmlspecialchars($file) . "</span></div>"
-                    . "<div class='mb15'><i class='fa fa-download'></i>&nbsp;<span> 文件大小：" . htmlspecialchars($size) . "</span></div>"
-                    . "<div class='mb15'><i class='fa-regular fa-bell'></i>&nbsp;<span> 下载声明：本站部分资源来自于网络收集，若侵犯了你的隐私或版权，请及时联系我们删除有关信息。</span></div>"
-                    . "<div><i class='fa fa-link'></i><span> 下载地址：<a href='" . htmlspecialchars($url) . "' target='_blank'>点此下载</a> </span></div></p></div>";
+                return puock_render_download_shortcode($file, $size, $url);
             },
             $content
         );
@@ -510,37 +666,10 @@ class ContentFilter  {
         $content = preg_replace_callback(
             '/\[reply\](.*?)\[\/reply\]/is',
             function($matches) use ($widget) {
-                $show = false;
-                $isArchive = (class_exists('Widget_Archive') && $widget instanceof Widget_Archive) || 
-                           (class_exists('\\Typecho\\Widget\\Archive') && $widget instanceof \Typecho\Widget\Archive);
-                if ($isArchive && method_exists($widget, 'is') && $widget->is('single')) {
-                    $user = \Typecho\Widget::widget('Widget_User');
-                    $db = Typecho_Db::get();
-                    if (isset($user->hasLogin) && $user->hasLogin) {
-                        $hasComment = $db->fetchRow($db->select()->from('table.comments')
-                            ->where('cid = ?', isset($widget->cid) ? $widget->cid : 0)
-                            ->where('mail = ?', isset($user->mail) ? $user->mail : '')
-                            ->where('status = ?', 'approved')
-                        );
-                        if ($hasComment) $show = true;
-                    } else {
-                        $ip = '';
-                        if (method_exists($widget, 'request') && $widget->request) {
-                            $ip = method_exists($widget->request, 'getIp') ? $widget->request->getIp() : '';
-                        }
-                        $hasComment = $db->fetchRow($db->select()->from('table.comments')
-                            ->where('cid = ?', isset($widget->cid) ? $widget->cid : 0)
-                            ->where('status = ?', 'approved')
-                            ->where('ip = ?', $ip)
-                        );
-                        if ($hasComment) $show = true;
-                    }
-                }
-                if ($show) {
+                if (puock_can_view_reply($widget)) {
                     return '<div class="reply-visible">' . $matches[1] . '</div>';
-                } else {
-                    return "<div class='alert alert-primary alert-outline'><span class='c-sub fs14'><i class='fa-regular fa-eye'></i>&nbsp; 此处含有隐藏内容，请提交评论并审核通过刷新后即可查看！</span></div>";
                 }
+                return '<div class="alert alert-primary alert-outline"><span class="c-sub fs14"><i class="fa-regular fa-eye"></i>&nbsp; 此处含有隐藏内容，请提交评论并审核通过刷新后即可查看！</span></div>';
             },
             $content
         );

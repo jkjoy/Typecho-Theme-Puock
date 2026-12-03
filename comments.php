@@ -195,8 +195,8 @@
             $avatarurl = rtrim($cnavatar, '/') . '/' . $mailHash . '?s=80&d=identicon';
             $loadingImg = Helper::options()->themeUrl . '/assets/img/load.svg';
             ?>
-            <img src="<?php echo $loadingImg; ?>"
-                 data-src="<?php echo $avatarurl; ?>"
+            <img src="<?php echo htmlspecialchars($loadingImg, ENT_QUOTES, 'UTF-8'); ?>"
+                 data-src="<?php echo htmlspecialchars($avatarurl, ENT_QUOTES, 'UTF-8'); ?>"
                  class="avatar avatar-64 photo md-avatar lazy"
                  width="60" height="60">
         </div>
@@ -226,13 +226,13 @@
                 </span>
                 <?php else: ?>
                 <span class="t-sm c-sub">
-                    <i class="fa-regular fa-gem mr-1"></i><?php echo $commentApprove['userLevel']; ?>
+                    <i class="fa-regular fa-gem mr-1"></i><?php echo htmlspecialchars((string)$commentApprove['userLevel'], ENT_QUOTES, 'UTF-8'); ?>
                 </span>
                 <?php endif; ?>
             </div>
             <div class="t-sm c-sub">
-                <span><?php echo friendly_date($comments->created); ?></span>
-                <button type="button" class="btn btn-link p-0 hide-info animated bounceIn c-sub-a t-sm ml-1 comment-reply" data-coid="<?php echo $comments->coid; ?>"><span class="comment-reply-text"><i class="fa fa-share-from-square"></i>回复</span></button> 
+                <span><?php echo htmlspecialchars((string)friendly_date($comments->created), ENT_QUOTES, 'UTF-8'); ?></span>
+                <button type="button" class="btn btn-link p-0 hide-info animated bounceIn c-sub-a t-sm ml-1 comment-reply" data-coid="<?php echo (int)$comments->coid; ?>"><span class="comment-reply-text"><i class="fa fa-share-from-square"></i>回复</span></button> 
             </div>
         </div>
     </div>
@@ -252,29 +252,25 @@
             <?php
             $deviceInfo = getBrowsersInfo($comments->agent);
             $icons = getDeviceIcon($deviceInfo);
+            $safeSystem = htmlspecialchars((string)($deviceInfo['system'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $safeSystemVer = htmlspecialchars((string)($deviceInfo['systemVersion'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $safeBrowser = htmlspecialchars((string)($deviceInfo['browser'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $safeBrowserVer = htmlspecialchars((string)($deviceInfo['version'] ?? ''), ENT_QUOTES, 'UTF-8');
             ?>
             <!-- 系统信息 -->
-            <span class="mt10" title="<?php echo $deviceInfo['system'] . ' ' . $deviceInfo['systemVersion']; ?>">
+            <span class="mt10" title="<?php echo trim($safeSystem . ' ' . $safeSystemVer); ?>">
                 <?php echo $icons['system']; ?>&nbsp;
-                <?php 
-                echo $deviceInfo['system'] 
-                    ? 
-                    : '未知系统';
-                ?>
+                <?php echo $safeSystem !== '' ? $safeSystem : '未知系统'; ?>
             </span>
             <!-- 浏览器信息 -->
-            <span class="mt10" title="<?php echo $deviceInfo['browser'] . ' ' . $deviceInfo['version']; ?>">
+            <span class="mt10" title="<?php echo trim($safeBrowser . ' ' . $safeBrowserVer); ?>">
                 <?php echo $icons['browser']; ?>&nbsp;
-                <?php 
-                echo $deviceInfo['browser'] 
-                    ? 
-                    : '未知浏览器';
-                ?>
+                <?php echo $safeBrowser !== '' ? $safeBrowser : '未知浏览器'; ?>
             </span>
             <!-- IP 地理位置 -->   
                 <?php if($comments->ip): ?>
                 <span class="mt10" title="IP">
-                    <i class="fa-solid fa-location-dot"></i>&nbsp;<?php echo get_ip_region($comments->ip); ?>
+                    <i class="fa-solid fa-location-dot"></i>&nbsp;<?php echo htmlspecialchars((string)get_ip_region($comments->ip), ENT_QUOTES, 'UTF-8'); ?>
                 </span>
             <?php endif; ?>
             </div>

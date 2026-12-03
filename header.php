@@ -73,17 +73,23 @@
     <link rel="canonical" href="<?php $this->options->siteUrl(); ?>">
     <meta name='robots' content='max-image-preview:large' />
     <?php $this->options->addhead(); ?>
+    <?php
+        $pkRawColor = trim((string)($this->options->primaryColor ?? ''));
+        $pkSafeColor = preg_match('/^(?:#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\(\s*[\d.%\s,]+\)|[a-zA-Z]{3,20})$/', $pkRawColor) ? $pkRawColor : '#A7E6F4';
+        $pkThemeVer = htmlspecialchars((string)get_theme_version(), ENT_QUOTES, 'UTF-8');
+        $pkIcoUrl = trim((string)($this->options->icoUrl ?? ''));
+    ?>
     <style id='puock-inline-css' type='text/css'>
-        body {--pk-c-primary: <?php if ($this->options->primaryColor): $this->options->primaryColor() ?><?php else: ?>#A7E6F4<?php endif; ?> !important;}
+        body {--pk-c-primary: <?php echo htmlspecialchars($pkSafeColor, ENT_QUOTES, 'UTF-8'); ?> !important;}
         :root {--puock-block-not-tran: 80% !important;}
     </style> 
-    <?php if ($this->options->icoUrl): ?>
-    <link rel="icon" href="<?php $this->options->icoUrl() ?>" sizes="32x32" />
-    <link rel="apple-touch-icon" href="<?php $this->options->icoUrl() ?>" />
+    <?php if ($pkIcoUrl !== ''): ?>
+    <link rel="icon" href="<?php echo htmlspecialchars($pkIcoUrl, ENT_QUOTES, 'UTF-8'); ?>" sizes="32x32" />
+    <link rel="apple-touch-icon" href="<?php echo htmlspecialchars($pkIcoUrl, ENT_QUOTES, 'UTF-8'); ?>" />
 	<?php endif; ?>
-	<link rel="stylesheet" href="<?php $this->options->themeUrl('assets/css/style.lite.css'); ?>?ver=<?php echo get_theme_version(); ?>" type="text/css" media="all" />
-	<link rel="stylesheet" href="<?php $this->options->themeUrl('assets/css/highlight.css'); ?>?ver=<?php echo get_theme_version(); ?>" type="text/css" media="all" />
-	<script src='<?php $this->options->themeUrl('assets/js/jquery.min.js'); ?>?ver=<?php echo get_theme_version(); ?>' type="text/javascript"></script>
+	<link rel="stylesheet" href="<?php $this->options->themeUrl('assets/css/style.lite.css'); ?>?ver=<?php echo $pkThemeVer; ?>" type="text/css" media="all" />
+	<link rel="stylesheet" href="<?php $this->options->themeUrl('assets/css/highlight.css'); ?>?ver=<?php echo $pkThemeVer; ?>" type="text/css" media="all" />
+	<script src='<?php $this->options->themeUrl('assets/js/jquery.min.js'); ?>?ver=<?php echo $pkThemeVer; ?>' type="text/javascript"></script>
 	<!-- 通过自有函数输出HTML头部信息 -->
 	<?php $this->header(); ?>
 </head>
@@ -139,7 +145,7 @@
                     <?php endwhile;if($this->user->hasLogin()): ?> 
                         <li>
                             <a data-bs-toggle="tooltip" title="用户中心" href="/admin/" target="_blank">
-                            <img alt="用户中心" src="<?php $stats = get_site_statistics();echo $stats['avatar']; ?>" class="min-avatar">
+                            <img alt="用户中心" src="<?php $stats = get_site_statistics();echo htmlspecialchars((string)$stats['avatar'], ENT_QUOTES, 'UTF-8'); ?>" class="min-avatar">
                             </a>
                         </li>
 	                    <?php else: ?>
@@ -220,7 +226,7 @@
                             <?php if($this->user->hasLogin()): ?> 
                         <li>
                         <a data-bs-toggle="tooltip" title="用户中心" href="/admin/" target="_blank">
-                            <img alt="用户中心" src="<?php $stats = get_site_statistics();echo $stats['avatar']; ?>" class="min-avatar">
+                            <img alt="用户中心" src="<?php $stats = get_site_statistics();echo htmlspecialchars((string)$stats['avatar'], ENT_QUOTES, 'UTF-8'); ?>" class="min-avatar">
                         </a>
                         </li>
 	                    <?php else: ?>
@@ -241,7 +247,7 @@
     <div class="min-width-modal">
         <?php Typecho_Widget::widget('Widget_Security')->to($security); ?>
         <?php $pkLoginAction = Typecho_Router::url('do', array('action' => 'login', 'widget' => 'Login'), Typecho_Common::url('index.php', $this->options->rootUrl)); ?>
-        <form id="front-login-form" action="<?php echo $security->getTokenUrl($pkLoginAction, $this->request->getRequestUrl()); ?>" method="post">
+        <form id="front-login-form" action="<?php echo htmlspecialchars((string)$security->getTokenUrl($pkLoginAction, $this->request->getRequestUrl()), ENT_QUOTES, 'UTF-8'); ?>" method="post">
             <div class="mb15">
                 <label for="_front_login_username" class="form-label">用户名/邮箱</label>
                 <input type="text" name="name" class="form-control form-control-sm" id="_front_login_username" required placeholder="请输入用户名或邮箱">
@@ -255,7 +261,7 @@
                     <i class="fa fa-right-to-bracket"></i> 立即登录
                 </button>
             </div>
-            <input type="hidden" name="referer" value="<?php echo htmlspecialchars($this->request->getRequestUrl()); ?>">
+            <input type="hidden" name="referer" value="<?php echo htmlspecialchars((string)$this->request->getRequestUrl(), ENT_QUOTES, 'UTF-8'); ?>">
         </form>
     </div>
 </template>
@@ -280,20 +286,21 @@ if ($gonggao) {
             $title = trim($parts[0]);
             $url = trim($parts[1]);
             $icon = trim($parts[2]);
-            $href = $url !== '' ? htmlspecialchars($url) : '';
+            $isSafeHref = $url !== '' && (!function_exists('puock_is_safe_download_url') || puock_is_safe_download_url($url));
+            $href = $isSafeHref ? htmlspecialchars($url, ENT_QUOTES, 'UTF-8') : '';
             // 图标为空时使用默认
-            $icon_class = $icon !== '' ? $icon : 'fa-regular fa-bell';
+            $icon_class = $icon !== '' ? htmlspecialchars($icon, ENT_QUOTES, 'UTF-8') : 'fa-regular fa-bell';
             // 输出 HTML
             echo '<div class="swiper-slide t-line-1">';
             if ($href !== '') {
                 echo '<a class="ta3" data-no-instant href="' . $href . '">';
                 echo '<span class="notice-icon"><i class="' . $icon_class . '"></i></span>';
-                echo '<span>' . htmlspecialchars($title) . '</span>';
+                echo '<span>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</span>';
                 echo '</a>';
             } else {
                 echo '<span class="ta3">';
                 echo '<span class="notice-icon"><i class="' . $icon_class . '"></i></span>';
-                echo '<span>' . htmlspecialchars($title) . '</span>';
+                echo '<span>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</span>';
                 echo '</span>';
             }
             echo '</div>';

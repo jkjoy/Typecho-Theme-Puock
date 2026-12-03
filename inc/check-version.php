@@ -98,13 +98,14 @@ function themeAutoUpgradeNotice()
     // 4. 如果获取到了最新版本，则进行比较
     $current_compare = ltrim((string)$current_version, "vV");
     $latest_compare = $latest_version ? ltrim((string)$latest_version, "vV") : null;
-    if ($latest_compare && version_compare($current_compare, $latest_compare, '<')) {
-        
+    if ($latest_compare && preg_match('/^\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?$/', $latest_compare) && version_compare($current_compare, $latest_compare, '<')) {
+        $safeLatest = htmlspecialchars((string)$latest_version, ENT_QUOTES, 'UTF-8');
+        $safeCurrent = htmlspecialchars((string)$current_version, ENT_QUOTES, 'UTF-8');
         $notice_html = '
         <span class="themeConfig"><h3>主题更新</h3>
-            <div class="info">发现新版本 ' . $latest_version . '，您当前使用的是 ' . $current_version . '。建议立即更新以获得最新功能和安全性修复。
-                <a href="https://github.com/jkjoy/typecho-theme-puock/releases/latest" target="_blank">查看更新</a>
-                <a href="https://github.com/jkjoy/typecho-theme-puock/releases" target="_blank">立即下载</a>
+            <div class="info">发现新版本 ' . $safeLatest . '，您当前使用的是 ' . $safeCurrent . '。建议立即更新以获得最新功能和安全性修复。
+                <a href="https://github.com/jkjoy/typecho-theme-puock/releases/latest" target="_blank" rel="noopener noreferrer">查看更新</a>
+                <a href="https://github.com/jkjoy/typecho-theme-puock/releases" target="_blank" rel="noopener noreferrer">立即下载</a>
             </div>';
         echo $notice_html;
     }

@@ -149,6 +149,30 @@ class Puock {
         return e.currentTarget
     }
 
+    escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    safeHttpUrl(url) {
+        try {
+            const u = new URL(String(url ?? ''), window.location.href);
+            if (u.protocol === 'http:' || u.protocol === 'https:') {
+                return u.href;
+            }
+        } catch (e) {}
+        return '#';
+    }
+
+    parseHtmlFragment(html) {
+        const parser = new DOMParser();
+        return parser.parseFromString(String(html ?? ''), 'text/html');
+    }
+
     detectDevice() {
         const screenWidth = window.innerWidth;
         this.data.pc = screenWidth >= 768
@@ -398,8 +422,8 @@ class Puock {
         $(document).on("click", ".share-to", (e) => {
             const id = $(this.ct(e)).attr("data-id");
             if (id === 'wx') return;
-            const url = window.location.href;
-            const title = $("#post-title").text();
+            const url = encodeURIComponent(window.location.href);
+            const title = encodeURIComponent($("#post-title").text());
             const wb_key = '';
             let to = null;
             switch (id) {
@@ -413,10 +437,10 @@ class Puock {
                     to = 'https://twitter.com/intent/tweet?url=' + url;
                     break;
                 case 'fb':
-                    to = 'https://www.facebook.com/sharer.php?u' + url;
+                    to = 'https://www.facebook.com/sharer.php?u=' + url;
                     break;
             }
-            if (to) window.open(to, '_blank');
+            if (to) window.open(to, '_blank', 'noopener,noreferrer');
         });
     }
 
@@ -999,21 +1023,24 @@ class Puock {
 
     getPostMenuStructure() {
         $('.entry-content').find('h1,h2,h3,h4,h5,h6').each(function(index, el) {
-        if (!$(el).attr('id')) {
+        const currentId = ($(el).attr('id') || '').replace(/[^\w-]/g, '');
+        if (!currentId) {
         let safeText = $(el).text().trim().replace(/\s+/g, '-').replace(/[^\w\-]/g, '').toLowerCase();
         // 防止重复id
         let uniqId = safeText || `heading-${index}`;
         // 如果已经有相同id，添加序号
         let counter = 1;
-        while($('#' + uniqId).length > 0) {
-            uniqId = `${safeText}-${counter++}`;
+        while(document.getElementById(uniqId)) {
+            uniqId = `${safeText || 'heading'}-${counter++}`;
         }
         $(el).attr('id', uniqId);
+       } else if (currentId !== $(el).attr('id')) {
+        $(el).attr('id', currentId);
        }
     });
         let res = []
         for (let item of $(".entry-content").find('h1,h2,h3,h4,h5,h6')) {
-            res.push({name: $(item).text().trim(), level: item.tagName.toLowerCase(), id: $(item).attr("id")})
+            res.push({name: $(item).text().trim(), level: item.tagName.toLowerCase(), id: ($(item).attr("id") || '').replace(/[^\w-]/g, '')})
         }
         return res
     }
@@ -1021,7 +1048,7 @@ class Puock {
     generatePostMenuHTML() {
         const menus = this.getPostMenuStructure();
         if (menus.length > 0) {
-            let result = "<ul>";
+            const rootUl = document.createElement('ul');
             if (menus.length > 0) {
                 const finalMenus = []
                 let maxLevel = 6;
@@ -1087,28 +1114,46 @@ class Puock {
                     loadMenu(unknownMenu, null)
                 }
                 let menuIndex = 0;
-                const outHtml = (item, parent) => {
+                const buildNode = (item, parent) => {
                     ++menuIndex;
                     const id = menuIndex;
-                    const pl = (item.levelInt - maxLevel) * 10
-                    let out = `<li data-level="${item.levelInt}" style='padding-left:${pl}px'>`
-                    out += `<a class='pk-menu-to a-link t-w-400 t-md post-menu-item' data-parent="${parent}" data-id="${id}" href='#${item.id}'><i class='fa ${item.children.length > 0 ? 'fa-angle-right' : 'fa-file-invoice'} t-sm c-sub mr-1'></i> ${item.name}</a>`
+                    const pl = (item.levelInt - maxLevel) * 10;
+                    const li = document.createElement('li');
+                    li.setAttribute('data-level', String(item.levelInt));
+                    li.style.paddingLeft = pl + 'px';
+
+                    const a = document.createElement('a');
+                    a.className = 'pk-menu-to a-link t-w-400 t-md post-menu-item';
+                    a.setAttribute('data-parent', String(parent));
+                    a.setAttribute('data-id', String(id));
+                    a.setAttribute('href', '#' + (item.id || ''));
+
+                    const icon = document.createElement('i');
+                    icon.className = 'fa ' + (item.children.length > 0 ? 'fa-angle-right' : 'fa-file-invoice') + ' t-sm c-sub mr-1';
+                    a.appendChild(icon);
+                    a.appendChild(document.createTextNode(' ' + item.name));
+                    li.appendChild(a);
+
                     if (item.children.length > 0) {
-                        out += `<ul class="post-menu-sub-${id}" data-parent="${parent + 1}">`
+                        const subUl = document.createElement('ul');
+                        subUl.className = 'post-menu-sub-' + id;
+                        subUl.setAttribute('data-parent', String(parent + 1));
                         for (let child of item.children) {
-                            out += outHtml(child, id)
+                            subUl.appendChild(buildNode(child, id));
                         }
-                        out += `</ul>`
+                        li.appendChild(subUl);
                     }
-                    out += "</li>"
-                    return out;
-                }
+                    return li;
+                };
                 finalMenus.forEach(item => {
-                    result += outHtml(item, menuIndex)
-                })
+                    rootUl.appendChild(buildNode(item, menuIndex));
+                });
             }
-            result += "</ul>"
-            $("#post-menu-content-items").html(result);
+            const menuContainer = document.getElementById('post-menu-content-items');
+            if (menuContainer) {
+                menuContainer.innerHTML = '';
+                menuContainer.appendChild(rootUl);
+            }
             $(".post-menus-box").show();
         }
     }
@@ -1250,8 +1295,8 @@ class Puock {
 
     infoToastShow(text, title = '提示') {
         const infoToast = $('#infoToast');
-        $("#infoToastTitle").html(title);
-        $("#infoToastText").html(text);
+        $("#infoToastTitle").text(title);
+        $("#infoToastText").text(text);
         infoToast.modal('show');
     }
 
@@ -1291,7 +1336,21 @@ class Puock {
             this.gotoArea("#comments");
             loadBox.removeClass('d-none');
             $.post(href, {}, (data) => {
-                postCommentsEl.html($(data).find("#post-comments"));
+                const doc = this.parseHtmlFragment(data);
+                const nextPostComments = doc.querySelector('#post-comments');
+                if (!nextPostComments) {
+                    location = href;
+                    return;
+                }
+                const targetEl = postCommentsEl[0];
+                if (targetEl) {
+                    const frag = document.createDocumentFragment();
+                    Array.from(nextPostComments.childNodes).forEach((node) => {
+                        frag.appendChild(document.importNode(node, true));
+                    });
+                    targetEl.innerHTML = '';
+                    targetEl.appendChild(frag);
+                }
                 loadBox.addClass('d-none');
                 this.initCodeHighlight(false);
                 this.lazyLoadInit(postCommentsEl);
@@ -1364,7 +1423,9 @@ class Puock {
              data: this.parseFormData(el, args),
              type: el.attr('method'),
          success: (data, _textStatus, jqXHR) => {
-             const hasCommentsWrap = $(data).find("#comments").length > 0;
+             const parsedDoc = this.parseHtmlFragment(data);
+             const parsedCommentsEl = parsedDoc.querySelector("#comments");
+             const hasCommentsWrap = !!parsedCommentsEl;
              if (!hasCommentsWrap) {
                  this.commentFormLoadStateChange(false);
                  this.data.comment.submitting = false;
@@ -1408,15 +1469,17 @@ class Puock {
              } else {
                  // 非PJAX模式下使用传统方式
                  // 获取整个评论区域的新内容
-                 const newCommentsEl = $(data).find("#comments");
-                 if (!newCommentsEl.length) {
+                 const commentsContainer = document.getElementById("comments");
+                 if (!commentsContainer) {
                      this.toast('评论提交失败，请刷新页面后重试', TYPE_DANGER);
                      return;
                  }
-                 const newComments = newCommentsEl.html();
-                 
-                 // 替换当前评论区域
-                 $("#comments").html(newComments);
+                 const frag = document.createDocumentFragment();
+                 Array.from(parsedCommentsEl.childNodes).forEach((node) => {
+                     frag.appendChild(document.importNode(node, true));
+                 });
+                 commentsContainer.innerHTML = '';
+                 commentsContainer.appendChild(frag);
                  
                  // 重置评论表单状态
                  $("#comment-form").trigger("reset");
@@ -1542,6 +1605,7 @@ class Puock {
         
         const vm = $(this.ct(e));
         let cid = vm.attr("data-id");
+        let token = vm.attr("data-token") || "";
         
         // 发送 AJAX 请求到当前文章页面
         $.ajax({
@@ -1549,13 +1613,14 @@ class Puock {
             type: 'POST',
             data: {
                 likeup: 1,
-                cid: cid
+                cid: cid,
+                _: token
             },
             dataType: 'json',
             success: (response) => {
                 // 检查返回的数据格式并更新点赞数
                 if (response.success) {
-                    vm.find("span").html(response.likes);
+                    vm.find("span").text(response.likes);
                     vm.addClass("bg-primary text-light");
                     this.toast("点赞成功", TYPE_SUCCESS);
                 } else {
@@ -1642,10 +1707,11 @@ class Puock {
     }
 
     modalLoadRender(dataId, html, title, noTitle, noPadding) {
-        const id = "pk-modal-" + dataId;
+        const safeId = String(dataId || '').replace(/[^\w-]/g, '');
+        const id = "pk-modal-" + safeId;
         layer.open({
             type: 1,
-            title: noTitle ? false : title,
+            title: noTitle ? false : this.escapeHtml(title),
             content: `<div id="${id}" style='${noPadding ? '' : 'padding: 20px'}' class='fs14'>${html}</div>`,
             shadeClose: true,
         })
@@ -1699,27 +1765,70 @@ class Puock {
     }
 
     initGithubCard() {
+        const createStatCol = (iconClass, href, countText) => {
+            const col = document.createElement('div');
+            col.className = 'col-4';
+            const icon = document.createElement('i');
+            icon.className = iconClass;
+            const link = document.createElement('a');
+            link.className = 'hide-hover';
+            link.href = href;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = String(countText ?? 0);
+            col.appendChild(icon);
+            col.appendChild(link);
+            return col;
+        };
+
         $.each($(".github-card"), (index, _el) => {
             const el = $(_el);
-            const repo = el.attr("data-repo");
-            if (repo) {
-                $.get(`https://api.github.com/repos/${repo}`, (res) => {
-                    const link_html = `class="hide-hover" href="${res.html_url}" target="_blank" rel="noreferrer"`;
-                    el.html(`<div class="card-header"><i class="fa-brands fa-github"></i><a ${link_html}>${res.full_name}</a></div>
-                    <div class="card-body">${res.description}</div>
-                    <div class="card-footer">
-                    <div class="row">
-                    <div class="col-4"><i class="fa-regular fa-star"></i><a ${link_html}>${res.stargazers_count}</a></div>
-                    <div class="col-4"><i class="fa-solid fa-code-fork"></i><a ${link_html}>${res.forks}</a></div>
-                    <div class="col-4"><i class="fa-regular fa-eye"></i><a ${link_html}>${res.subscribers_count}</a></div>
-                    </div>
-                    </div>
-                `);
-                    el.addClass("loaded");
-                }, 'json').fail((err) => {
-                    el.html(`<div class="alert alert-danger"><i class="fa fa-warning"></i>&nbsp;请求Github项目详情异常：${repo}</div>`)
-                });
+            const repo = (el.attr("data-repo") || '').trim();
+            if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+                return;
             }
+            const [owner, name] = repo.split('/');
+            $.get(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, (res) => {
+                if (!res || typeof res !== 'object') return;
+                const safeHref = this.safeHttpUrl(res.html_url);
+
+                const header = document.createElement('div');
+                header.className = 'card-header';
+                const ghIcon = document.createElement('i');
+                ghIcon.className = 'fa-brands fa-github';
+                const titleLink = document.createElement('a');
+                titleLink.className = 'hide-hover';
+                titleLink.href = safeHref;
+                titleLink.target = '_blank';
+                titleLink.rel = 'noopener noreferrer';
+                titleLink.textContent = String(res.full_name || repo);
+                header.appendChild(ghIcon);
+                header.appendChild(titleLink);
+
+                const body = document.createElement('div');
+                body.className = 'card-body';
+                body.textContent = String(res.description || '');
+
+                const footer = document.createElement('div');
+                footer.className = 'card-footer';
+                const row = document.createElement('div');
+                row.className = 'row';
+                row.appendChild(createStatCol('fa-regular fa-star', safeHref, res.stargazers_count));
+                row.appendChild(createStatCol('fa-solid fa-code-fork', safeHref, res.forks));
+                row.appendChild(createStatCol('fa-regular fa-eye', safeHref, res.subscribers_count));
+                footer.appendChild(row);
+
+                el.empty().append(header, body, footer);
+                el.addClass("loaded");
+            }, 'json').fail(() => {
+                const alertDiv = document.createElement('div');
+                alertDiv.className = 'alert alert-danger';
+                const warnIcon = document.createElement('i');
+                warnIcon.className = 'fa fa-warning';
+                alertDiv.appendChild(warnIcon);
+                alertDiv.appendChild(document.createTextNode('\u00A0请求Github项目详情异常：' + repo));
+                el.empty().append(alertDiv);
+            });
         })
     }
 

@@ -25,21 +25,28 @@ if (!defined('__TYPECHO_ROOT_DIR__')) exit; ?>
             <div class="p-block puock-text">
                 <h2 class="t-lg"><?php $this->title() ?></h2>
                 <div class="mt20 row pd-links">
-                <?php foreach ($commenters as $commenter): ?>
+                <?php foreach ($commenters as $commenter):
+                    $safeNick = htmlspecialchars((string)$commenter['nickname'], ENT_QUOTES, 'UTF-8');
+                    $safeAvatar = htmlspecialchars((string)$commenter['avatar'], ENT_QUOTES, 'UTF-8');
+                    $rawCommenterUrl = trim((string)($commenter['url'] ?? ''));
+                    $validCommenterUrl = ($rawCommenterUrl !== '' && preg_match('#^https?://#i', $rawCommenterUrl) && filter_var($rawCommenterUrl, FILTER_VALIDATE_URL))
+                        ? $rawCommenterUrl
+                        : '';
+                ?>
                     <div class="col col-6 col-md-4 col-lg-3 pl-0">
                         <div class="p-2 text-truncate text-nowrap"> 
-                        <?php if ($commenter['url']): ?>
-                            <a href="<?php echo htmlspecialchars($commenter['url']); ?>" target="_blank" rel="nofollow"> 
-                                <img data-bs-toggle="tooltip" src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy md-avatar' data-src='<?php echo htmlspecialchars($commenter['avatar']); ?>' title="<?php echo htmlspecialchars($commenter['nickname']); ?>" alt="<?php echo htmlspecialchars($commenter['nickname']); ?>"> 
+                        <?php if ($validCommenterUrl !== ''): ?>
+                            <a href="<?php echo htmlspecialchars($validCommenterUrl, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer nofollow"> 
+                                <img data-bs-toggle="tooltip" src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy md-avatar' data-src='<?php echo $safeAvatar; ?>' title="<?php echo $safeNick; ?>" alt="<?php echo $safeNick; ?>"> 
                                 <span class="t-sm">
-                                <span class="c-sub">+(<?php echo $commenter['comment_count']; ?>)&nbsp;</span>
-                                    <?php echo htmlspecialchars($commenter['nickname']); ?></span> 
+                                <span class="c-sub">+(<?php echo (int)$commenter['comment_count']; ?>)&nbsp;</span>
+                                    <?php echo $safeNick; ?></span> 
                             </a> 
                         <?php else: ?>  
-                            <img data-bs-toggle="tooltip" src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy md-avatar' data-src='<?php echo htmlspecialchars($commenter['avatar']); ?>' title="<?php echo htmlspecialchars($commenter['nickname']); ?>" alt="<?php echo htmlspecialchars($commenter['nickname']); ?>"> 
+                            <img data-bs-toggle="tooltip" src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy md-avatar' data-src='<?php echo $safeAvatar; ?>' title="<?php echo $safeNick; ?>" alt="<?php echo $safeNick; ?>"> 
                     <span class="t-sm">
-                        <span class="c-sub">+(<?php echo $commenter['comment_count']; ?>)&nbsp;</span>
-                        <?php echo htmlspecialchars($commenter['nickname']); ?>
+                        <span class="c-sub">+(<?php echo (int)$commenter['comment_count']; ?>)&nbsp;</span>
+                        <?php echo $safeNick; ?>
                     </span> 
                     <?php endif; ?> 
                 </div>

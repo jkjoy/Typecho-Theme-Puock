@@ -1,7 +1,10 @@
 <?php if (!defined('__TYPECHO_ROOT_DIR__')) exit; 
 $this->need('header.php'); 
-// 计算字数使用纯文本，不影响实际渲染内容
-	$plainContent = strip_tags($this->content);
+// 计算字数使用纯文本，不影响实际渲染内容（剥离回复可见内容以免摘要/海报属性泄露）
+	$rawForExcerpt = function_exists('puock_strip_reply_shortcode')
+	    ? puock_strip_reply_shortcode((string)$this->content)
+	    : preg_replace('/\[reply\][\s\S]*?\[\/reply\]/i', '', (string)$this->content);
+	$plainContent = strip_tags($rawForExcerpt);
 	$wordCount = mb_strlen($plainContent, 'UTF-8');
 			$pkPosterExcerptSource = trim((string)preg_replace('/\\s+/u', ' ', $plainContent));
 			$pkPosterExcerpt = $pkPosterExcerptSource;
@@ -128,15 +131,15 @@ if($days > 180){
 <div class="footer-info puock-text mt20">
 <div class="mt20 tags">
 <?php if ($this->tags):foreach ($this->tags as $tag): ?>
-<a href="<?php echo $tag['permalink']; ?>" class="pk-badge pk-badge-sm mr5 mb10"><i class="fa-solid fa-tag"></i> <?php echo $tag['name']; ?></a> 
+<a href="<?php echo htmlspecialchars((string)$tag['permalink'], ENT_QUOTES, 'UTF-8'); ?>" class="pk-badge pk-badge-sm mr5 mb10"><i class="fa-solid fa-tag"></i> <?php echo htmlspecialchars((string)$tag['name'], ENT_QUOTES, 'UTF-8'); ?></a> 
 <?php endforeach; else: endif; ?>
 </div>
 <div class="p-flex-sbc mt20 t-sm">
 <div> 
 <span>发表至：</span>
 <?php foreach($this->categories as $category): ?>
-<a class=" mr5" href="<?php echo $category['permalink']; ?>">
-<i class="fa-regular fa-folder-open"></i> <?php echo $category['name']; ?>
+<a class=" mr5" href="<?php echo htmlspecialchars((string)$category['permalink'], ENT_QUOTES, 'UTF-8'); ?>">
+<i class="fa-regular fa-folder-open"></i> <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
 </a> 
 <?php endforeach; ?>
 </div>
@@ -150,7 +153,8 @@ if($days > 180){
 <div class="mt15 post-action-panel">
 	    <div class="post-action-content">
 		        <div class="d-flex justify-content-center w-100 c-sub">
-		            <div class="circle-button puock-bg text-center " id="post-like" data-id="<?php echo $this->cid; ?>"> 
+		            <?php $pkLikeToken = Typecho_Widget::widget('Widget_Security')->getToken('puock_like_' . (int)$this->cid); ?>
+		            <div class="circle-button puock-bg text-center " id="post-like" data-id="<?php echo (int)$this->cid; ?>" data-token="<?php echo htmlspecialchars($pkLikeToken, ENT_QUOTES, 'UTF-8'); ?>"> 
 		                <i class="fa-regular fa-thumbs-up t-md"></i>&nbsp;<span class="t-sm"><?php get_post_like($this) ?></span>
 		            </div>
 			            <?php if ($pkRewardAlipay || $pkRewardWx): ?>
@@ -161,12 +165,12 @@ if($days > 180){
 			                <div class="p-flex-sbc">
 			                    <?php if ($pkRewardAlipay): ?>
 			                    <div class="mr10" id="reward-alipay">
-			                        <img src="<?php echo htmlspecialchars($pkRewardAlipay); ?>" style="width: 140px" alt="支付宝赞赏" title="支付宝赞赏" data-bs-toggle="tooltip" loading="lazy"/>
+			                        <img src="<?php echo htmlspecialchars($pkRewardAlipay, ENT_QUOTES, 'UTF-8'); ?>" style="width: 140px" alt="支付宝赞赏" title="支付宝赞赏" data-bs-toggle="tooltip" loading="lazy"/>
 			                        <p class="mt10 text-center fs12">请使用支付宝扫一扫</p>
 			                    </div>
 			                    <?php endif;if ($pkRewardWx): ?>
 			                    <div id="reward-wx">
-			                        <img src="<?php echo htmlspecialchars($pkRewardWx); ?>" style="width: 140px" alt="微信赞赏" title="微信赞赏" data-bs-toggle="tooltip" loading="lazy"/>
+			                        <img src="<?php echo htmlspecialchars($pkRewardWx, ENT_QUOTES, 'UTF-8'); ?>" style="width: 140px" alt="微信赞赏" title="微信赞赏" data-bs-toggle="tooltip" loading="lazy"/>
 			                        <p class="mt10 text-center fs12">请使用微信扫一扫</p>
 			                    </div>
 			                    <?php endif; ?>
@@ -178,11 +182,11 @@ if($days > 180){
 			                tabindex="0"
 			                title="海报"
 			                aria-label="海报"
-				                data-poster-title="<?php echo htmlspecialchars($pkPosterTitle); ?>"
-				                data-poster-excerpt="<?php echo htmlspecialchars($pkPosterExcerpt); ?>"
-				                data-poster-cover="<?php echo htmlspecialchars($pkPosterCoverForPoster); ?>"
+				                data-poster-title="<?php echo htmlspecialchars($pkPosterTitle, ENT_QUOTES, 'UTF-8'); ?>"
+				                data-poster-excerpt="<?php echo htmlspecialchars($pkPosterExcerpt, ENT_QUOTES, 'UTF-8'); ?>"
+				                data-poster-cover="<?php echo htmlspecialchars($pkPosterCoverForPoster, ENT_QUOTES, 'UTF-8'); ?>"
 				                data-poster-cover-default="<?php $this->options->themeUrl('assets/img/cover.png'); ?>"
-				                data-poster-logo="<?php echo htmlspecialchars($pkLogoUrlForPoster); ?>"
+				                data-poster-logo="<?php echo htmlspecialchars($pkLogoUrlForPoster, ENT_QUOTES, 'UTF-8'); ?>"
 				                data-poster-img-proxy="0"
 				            >
 				                <i class="fa-regular fa-images"></i>
@@ -229,16 +233,19 @@ if($days > 180){
                 ->where('created < ?', $this->created)  // 比当前文章更早
                 ->where('type = ?', 'post')            // 只查询文章，排除页面
                 ->where('status = ?', 'publish')       // 只查询已发布的
+                ->where('password IS NULL')
                 ->order('created', Typecho_Db::SORT_DESC)  // 按时间降序（最近的上一篇）
                 ->limit(1));
 
             if ($prev):
                 // 生成正确链接（兼容伪静态和自定义固定链接）
                 $prevUrl = Typecho_Router::url('post', $prev, $this->options->index);
+                $safePrevTitle = htmlspecialchars((string)$prev['title'], ENT_QUOTES, 'UTF-8');
+                $safePrevUrl = htmlspecialchars((string)$prevUrl, ENT_QUOTES, 'UTF-8');
             ?>
-                <a href="<?php echo $prevUrl; ?>" rel="prev" title="<?php echo $prev['title']; ?>">
+                <a href="<?php echo $safePrevUrl; ?>" rel="prev" title="<?php echo $safePrevTitle; ?>">
                     <div class="abhl puock-text">
-                        <p class="t-line-1"><?php echo $prev['title']; ?></p>
+                        <p class="t-line-1"><?php echo $safePrevTitle; ?></p>
                         <span>上一篇</span>
                     </div>
                 </a>
@@ -260,16 +267,19 @@ if($days > 180){
                 ->where('created > ?', $this->created)  // 比当前文章更新
                 ->where('type = ?', 'post')            // 只查询文章，排除页面
                 ->where('status = ?', 'publish')        // 只查询已发布的
+                ->where('password IS NULL')
                 ->order('created', Typecho_Db::SORT_ASC)   // 按时间升序（最早的下一条）
                 ->limit(1));
 
             if ($next):
                 // 生成正确链接（兼容伪静态和自定义固定链接）
                 $nextUrl = Typecho_Router::url('post', $next, $this->options->index);
+                $safeNextTitle = htmlspecialchars((string)$next['title'], ENT_QUOTES, 'UTF-8');
+                $safeNextUrl = htmlspecialchars((string)$nextUrl, ENT_QUOTES, 'UTF-8');
             ?>
-                <a href="<?php echo $nextUrl; ?>" rel="next" title="<?php echo $next['title']; ?>">
+                <a href="<?php echo $safeNextUrl; ?>" rel="next" title="<?php echo $safeNextTitle; ?>">
                     <div class="abhl puock-text">
-                        <p class="t-line-1"><?php echo $next['title']; ?></p>
+                        <p class="t-line-1"><?php echo $safeNextTitle; ?></p>
                         <span>下一篇</span>
                     </div>
                 </a>

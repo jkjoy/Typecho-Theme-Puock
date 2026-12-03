@@ -110,17 +110,32 @@ function themeInit($archive)
         exit;
     }
 
-    Helper::options()->commentsAntiSpam = false; 
     Helper::options()->commentsMaxNestingLevels = 999;
     Helper::options()->commentsOrder = 'DESC';
-    Helper::options()->commentsCheckReferer = false;
 
-    // 站外链接跳转提醒（文章/页面/评论）
+    // 站外链接跳转提醒（文章/页面/评论）及摘要隐蔽内容过滤
     if (class_exists('Typecho_Plugin')) {
         Typecho_Plugin::factory('Widget_Abstract_Contents')->contentEx = 'puock_filter_external_links_to_go';
-        Typecho_Plugin::factory('Widget_Abstract_Contents')->excerptEx = 'puock_filter_external_links_to_go';
+        Typecho_Plugin::factory('Widget_Abstract_Contents')->excerptEx = 'puock_filter_excerpt_safe';
         Typecho_Plugin::factory('Widget_Abstract_Comments')->contentEx = 'puock_filter_external_links_to_go';
+        if (function_exists('puock_on_finish_comment')) {
+            Typecho_Plugin::factory('Widget_Feedback')->finishComment = 'puock_on_finish_comment';
+        }
     }
+}
+
+function puock_go_secret()
+{
+    $secret = '';
+    try {
+        $secret = (string)Helper::options()->secret;
+    } catch (Throwable $e) {
+        $secret = '';
+    }
+    if ($secret === '' && function_exists('puock_timthumb_get_key')) {
+        $secret = puock_timthumb_get_key();
+    }
+    return hash('sha256', 'puock-go|' . $secret);
 }
 
 function puock_go_base64url_encode($raw)
@@ -143,12 +158,26 @@ function puock_go_base64url_decode($token)
 
 function puock_go_encode_url($url)
 {
-    return puock_go_base64url_encode((string)$url);
+    $payload = puock_go_base64url_encode((string)$url);
+    $sig = substr(hash_hmac('sha256', $payload, puock_go_secret()), 0, 16);
+    return $sig . '-' . $payload;
 }
 
 function puock_go_decode_url($token)
 {
-    return puock_go_base64url_decode((string)$token);
+    $token = (string)$token;
+    if (!str_contains($token, '-')) {
+        return '';
+    }
+    [$sig, $payload] = explode('-', $token, 2);
+    if (!preg_match('/^[0-9a-f]{16}$/', $sig) || $payload === '') {
+        return '';
+    }
+    $expected = substr(hash_hmac('sha256', $payload, puock_go_secret()), 0, 16);
+    if (!hash_equals($expected, $sig)) {
+        return '';
+    }
+    return puock_go_base64url_decode($payload);
 }
 
 function puock_sync_go_route()
@@ -332,6 +361,15 @@ function puock_filter_external_links_to_go($content, $widget, $lastResult)
     return puock_rewrite_external_links_to_go($content);
 }
 
+function puock_filter_excerpt_safe($content, $widget, $lastResult)
+{
+    $content = empty($lastResult) ? $content : $lastResult;
+    if (function_exists('puock_strip_reply_shortcode')) {
+        $content = puock_strip_reply_shortcode((string)$content);
+    }
+    return puock_rewrite_external_links_to_go($content);
+}
+
 function puock_handle_goto_request($archive, $tokenFromPath = null)
 {
     $options = Helper::options();
@@ -346,14 +384,10 @@ function puock_handle_goto_request($archive, $tokenFromPath = null)
     }
 
     $rawToken = $tokenFromPath !== null ? (string)$tokenFromPath : (isset($_GET['goto']) ? (string)$_GET['goto'] : '');
-    $rawUrl = isset($_GET['url']) ? (string)$_GET['url'] : '';
 
     $targetUrl = '';
     if ($rawToken !== '') {
         $targetUrl = (string)puock_go_decode_url($rawToken);
-    } elseif ($rawUrl !== '') {
-        $targetUrl = trim(html_entity_decode($rawUrl, ENT_QUOTES, 'UTF-8'));
-        $targetUrl = rawurldecode($targetUrl);
     }
 
     $targetUrl = trim((string)$targetUrl);

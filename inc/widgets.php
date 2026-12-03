@@ -35,12 +35,11 @@ function get_site_statistics() {
     $postCount = $db->fetchObject($db->select(array('COUNT(*)' => 'num'))->from('table.contents')->where('type = ?', 'post')->where('status = ?', 'publish'))->num;
     $commentCount = $db->fetchObject($db->select(array('COUNT(*)' => 'num'))->from('table.comments'))->num;
     $totalViews = $db->fetchObject(
-        $db->select(array('SUM(views)' => 'viewsum'))->from('table.contents')->where('type = ?', 'post')
+        $db->select(array('SUM(views)' => 'viewsum'))->from('table.contents')->where('type = ?', 'post')->where('status = ?', 'publish')
     )->viewsum;
     if ($totalViews === null) $totalViews = 0;
     
     return [
-        'email' => $email, // 邮箱
         'nickname' => $nickname, // 昵称
         'avatar' => $avatar, // 头像URL
         'userCount' => $userCount, // 用户总数

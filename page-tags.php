@@ -61,11 +61,12 @@ if (!defined('__TYPECHO_ROOT_DIR__')) exit; ?>
                     <?php 
                     // 按字母顺序排序
                     ksort($tagsArray);
-                    foreach ($tagsArray as $letter => $tags): ?>
-                        <li class='n' id='<?php echo $letter; ?>'>
-                            <h4 class='tag-name'><span class='t-lg c-sub'>#</span><?php echo $letter; ?></h4>
+                    foreach ($tagsArray as $letter => $tags):
+                        $safeLetter = htmlspecialchars((string)$letter, ENT_QUOTES, 'UTF-8'); ?>
+                        <li class='n' id='<?php echo $safeLetter; ?>'>
+                            <h4 class='tag-name'><span class='t-lg c-sub'>#</span><?php echo $safeLetter; ?></h4>
                             <?php foreach ($tags as $tag): ?>
-                                <a href='<?php echo $tag['permalink']; ?>'><?php echo $tag['name']; ?>(<?php echo $tag['count']; ?>)</a>
+                                <a href='<?php echo htmlspecialchars((string)$tag['permalink'], ENT_QUOTES, 'UTF-8'); ?>'><?php echo htmlspecialchars((string)$tag['name'], ENT_QUOTES, 'UTF-8'); ?>(<?php echo (int)$tag['count']; ?>)</a>
                             <?php endforeach; ?>
                         </li>
                     <?php endforeach; ?>

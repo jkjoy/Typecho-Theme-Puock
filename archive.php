@@ -20,15 +20,15 @@ $coverImage = getPostThumb($this->content, $this->cid, $this->fields ?? null, 40
 <article class="block card-plain post-item p-block post-item-list">
 <div class="thumbnail"> 
 <a class="t-sm ww" href="<?php $this->permalink() ?>"> 
-<img title="<?php $this->title() ?>" alt="<?php $this->title() ?>" src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy' data-src='<?php echo htmlspecialchars($coverImage, ENT_QUOTES); ?>' /> 
+<img title="<?php $this->title() ?>" alt="<?php $this->title() ?>" src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy' data-src='<?php echo htmlspecialchars((string)$coverImage, ENT_QUOTES, 'UTF-8'); ?>' /> 
 </a> 
 </div>
 <div class="post-info">
 <div class="info-top">
 <h2 class="info-title"> 
 <?php if (isset($this->isSticky) && $this->isSticky):echo $this->stickyHtml; endif; foreach($this->categories as $category): ?>
-<a class="badge d-none d-md-inline-block bg-primary ahfff" href="<?php echo $category['permalink']; ?>">
-<i class="fa-regular fa-folder-open"></i> <?php echo $category['name']; ?>
+<a class="badge d-none d-md-inline-block bg-primary ahfff" href="<?php echo htmlspecialchars((string)$category['permalink'], ENT_QUOTES, 'UTF-8'); ?>">
+<i class="fa-regular fa-folder-open"></i> <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
 </a> 
 <?php endforeach; ?>
 <a class="a-link" title="<?php $this->title() ?>" href="<?php $this->permalink() ?>"><?php $this->title() ?></a> 
@@ -51,8 +51,8 @@ $coverImage = getPostThumb($this->content, $this->cid, $this->fields ?? null, 40
 </div>
 <div> 
 <?php foreach($this->categories as $category): ?>
-<a class="c-sub-a t-sm ml-md-2 line-h-20 d-inline-block d-md-none" href="<?php echo $category['permalink']; ?>">
-<i class="fa-regular fa-folder-open"></i> <?php echo $category['name']; ?>
+<a class="c-sub-a t-sm ml-md-2 line-h-20 d-inline-block d-md-none" href="<?php echo htmlspecialchars((string)$category['permalink'], ENT_QUOTES, 'UTF-8'); ?>">
+<i class="fa-regular fa-folder-open"></i> <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
 </a> 
 <?php endforeach; ?>
 <span class="t-sm ml-md-2 c-sub line-h-20 d-none d-md-inline-block">

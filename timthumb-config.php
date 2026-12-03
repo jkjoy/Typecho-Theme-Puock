@@ -11,9 +11,10 @@ if (!is_dir($pkTimthumbCacheDir)) {
 if (!defined('FILE_CACHE_DIRECTORY')) define('FILE_CACHE_DIRECTORY', $pkTimthumbCacheDir);
 
 // External fetching is enabled, but remote URLs must be signed (see timthumb.php modifications).
+if (!defined('DISPLAY_ERROR_MESSAGES')) define('DISPLAY_ERROR_MESSAGES', false);
 if (!defined('ALLOW_EXTERNAL')) define('ALLOW_EXTERNAL', true);
-if (!defined('ALLOW_ALL_EXTERNAL_SITES')) define('ALLOW_ALL_EXTERNAL_SITES', true);
-if (!defined('PUOCK_TIMTHUMB_ALLOW_ALL_EXTERNAL')) define('PUOCK_TIMTHUMB_ALLOW_ALL_EXTERNAL', true);
+if (!defined('ALLOW_ALL_EXTERNAL_SITES')) define('ALLOW_ALL_EXTERNAL_SITES', false);
+if (!defined('PUOCK_TIMTHUMB_ALLOW_ALL_EXTERNAL')) define('PUOCK_TIMTHUMB_ALLOW_ALL_EXTERNAL', false);
 
 // Keep the allowlist empty by default; signed requests bypass it.
 if (!isset($ALLOWED_SITES) || !is_array($ALLOWED_SITES)) $ALLOWED_SITES = [];

@@ -106,7 +106,7 @@ var PuockEditor = {
     showModal: function(config) {
         var modal = $('<div class="puock-editor-modal"></div>');
         var content = $('<div class="puock-editor-modal-content"></div>');
-        var header = $('<div class="puock-editor-modal-header">' + config.title + '</div>');
+        var header = $('<div class="puock-editor-modal-header"></div>').text(config.title || '');
         var body = $('<div class="puock-editor-modal-body"></div>');
         var footer = $('<div class="puock-editor-modal-footer"></div>');
         var closeModal = function() {
@@ -117,9 +117,12 @@ var PuockEditor = {
         // 创建表单字段
         config.fields.forEach(function(field) {
             var fieldDiv = $('<div class="puock-editor-modal-field"></div>');
-            var label = $('<label class="puock-editor-modal-label">' + field.label + '</label>');
+            var label = $('<label class="puock-editor-modal-label"></label>').text(field.label || '');
             var inputType = field.type || 'text';
-            var input = $('<input type="' + inputType + '" class="puock-editor-modal-input" placeholder="' + (field.placeholder || '') + '" value="' + (field.defaultValue || '') + '">');
+            var input = $('<input class="puock-editor-modal-input" />')
+                .attr('type', inputType)
+                .attr('placeholder', field.placeholder || '')
+                .val(field.defaultValue || '');
             input.attr('data-field-name', field.name);
             if (field.min !== undefined) input.attr('min', field.min);
             if (field.max !== undefined) input.attr('max', field.max);
@@ -500,6 +503,11 @@ function get_article_summary($post, $length = 100) {
         return '暂无摘要';
     }
     
+    if (function_exists('puock_strip_reply_shortcode')) {
+        $text = puock_strip_reply_shortcode($text);
+    } else {
+        $text = preg_replace('/\[reply\][\s\S]*?\[\/reply\]/i', '', $text);
+    }
     $text = strip_tags($text); // 去除HTML标签
     $text = str_replace(["\r", "\n", "\t"], '', $text); // 去除换行和制表
     if (mb_strlen($text, 'UTF-8') > $length) {
@@ -625,7 +633,7 @@ class AttachmentHelper {
                         var fileName = $li.find('.insert').text();
                         var $thumbContainer = $('<div class="att-enhanced-thumb"></div>');
                         if (isImage) {
-                            var $img = $('<img src="' + url + '" alt="' + fileName + '" />');
+                            var $img = $('<img />').attr('src', url || '').attr('alt', fileName || '');
                             $img.on('error', function() {
                                 $(this).replaceWith('<div class="file-icon">🖼️</div>');
                             });
@@ -678,13 +686,26 @@ class tagshelper{
         ?>
         <style>.tagshelper a{cursor: pointer; padding: 0px 6px; margin: 2px 0;display: inline-block;border-radius: 2px;text-decoration: none;}
 .tagshelper a:hover{background: #ccc;color: #fff;}</style>
-        <script> $(document).ready(function(){
-        $('#tags').after('<div style="margin-top: 35px;" class="tagshelper"><ul style="list-style: none;border: 1px solid #D9D9D6;padding: 6px 12px; max-height: 240px;overflow: auto;background-color: #FFF;border-radius: 2px;"><?php
-        $i=0;
-        Typecho_Widget::widget('Widget_Metas_Tag_Cloud', 'sort=count&desc=1&limit=200')->to($tags);
+        <script>
+        $(document).ready(function(){
+            $('#tags').after('<div style="margin-top: 35px;" class="tagshelper"><ul style="list-style: none;border: 1px solid #D9D9D6;padding: 6px 12px; max-height: 240px;overflow: auto;background-color: #FFF;border-radius: 2px;"><?php
+            $i = 0;
+            Typecho_Widget::widget('Widget_Metas_Tag_Cloud', 'sort=count&desc=1&limit=200')->to($tags);
             while ($tags->next()) {
-                echo "<a id=".$i." onclick=\"$(\'#tags\').tokenInput(\'add\', {id: \'".$tags->name."\', tags: \'".$tags->name."\'});\">".$tags->name."</a>";
-                    $i++;}?></ul></div>');});</script>
+                $safeTag = htmlspecialchars((string)$tags->name, ENT_QUOTES, 'UTF-8');
+                echo '<a id="tag-helper-' . $i . '" data-tag="' . $safeTag . '">' . $safeTag . '</a>';
+                $i++;
+            }
+            ?></ul></div>');
+            $(document).on('click', '.tagshelper a[data-tag]', function(e) {
+                e.preventDefault();
+                var tagName = $(this).attr('data-tag');
+                if (tagName) {
+                    $('#tags').tokenInput('add', {id: tagName, tags: tagName});
+                }
+            });
+        });
+        </script>
         <?php
     }
 }

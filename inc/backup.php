@@ -44,7 +44,7 @@ function get_theme_settings_from_db()
         return [];
     }
 
-    $value = @unserialize($row['value']);
+    $value = @unserialize($row['value'], ['allowed_classes' => false]);
     return is_array($value) ? $value : [];
 }
 

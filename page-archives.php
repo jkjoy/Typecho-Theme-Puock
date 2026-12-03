@@ -45,8 +45,10 @@ if (!defined('__TYPECHO_ROOT_DIR__')) exit; ?>
             $output .= '<ul class="pd-links pl-0">';
         }
         // 输出文章项
-        $output .= '<li><a title="' . $archives->title . '" href="' . $archives->permalink . '">';
-        $output .= $archives->title . '&nbsp;（&nbsp;' . $day_tmp . '日&nbsp;）</a></li>';
+        $safeArchiveTitle = htmlspecialchars((string)$archives->title, ENT_QUOTES, 'UTF-8');
+        $safeArchivePermalink = htmlspecialchars((string)$archives->permalink, ENT_QUOTES, 'UTF-8');
+        $output .= '<li><a title="' . $safeArchiveTitle . '" href="' . $safeArchivePermalink . '">';
+        $output .= $safeArchiveTitle . '&nbsp;（&nbsp;' . $day_tmp . '日&nbsp;）</a></li>';
     }
     // 循环结束后关闭最后的标签
     if ($year > 0 && $mon > 0) {

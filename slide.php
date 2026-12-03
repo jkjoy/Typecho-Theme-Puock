@@ -35,16 +35,8 @@ $select = $db->select(
 ->from('table.contents')
 ->where('table.contents.type = ?', 'post')
 ->where('table.contents.status = ?', 'publish')
-->where('table.contents.password IS NULL');
-$first = true;
-foreach ($slideCids as $cid) {
-    if ($first) {
-        $select->where('table.contents.cid = ?', $cid);
-        $first = false;
-    } else {
-        $select->orWhere('table.contents.cid = ?', $cid);
-    }
-}
+->where('table.contents.password IS NULL')
+->where('table.contents.cid IN (' . implode(',', array_map('intval', $slideCids)) . ')');
 
 try {
     $posts = $db->fetchAll($select);
@@ -119,11 +111,11 @@ if (!empty($slideCids)) {
                 $cover = getPostCover($post['text'] ?? '', $cid, $fields);
                 ?>
                 <div class="swiper-slide swiper-lazy">
-                    <a data-no-instant href="<?php echo htmlspecialchars($permalink); ?>">
-                        <img class="w-100" src="<?php echo htmlspecialchars($cover, ENT_QUOTES); ?>"
-                             alt="<?php echo htmlspecialchars($post['title']); ?>">
+                    <a data-no-instant href="<?php echo htmlspecialchars((string)$permalink, ENT_QUOTES, 'UTF-8'); ?>">
+                        <img class="w-100" src="<?php echo htmlspecialchars((string)$cover, ENT_QUOTES, 'UTF-8'); ?>"
+                             alt="<?php echo htmlspecialchars((string)$post['title'], ENT_QUOTES, 'UTF-8'); ?>">
                         <div class="swiper-title">
-                            <div class="swiper-title-text"><?php echo htmlspecialchars($post['title']); ?></div>
+                            <div class="swiper-title-text"><?php echo htmlspecialchars((string)$post['title'], ENT_QUOTES, 'UTF-8'); ?></div>
                         </div>
                     </a>
                 </div>

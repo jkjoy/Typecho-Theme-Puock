@@ -9,7 +9,7 @@ $colors = ['bg-primary', 'bg-secondary', 'bg-success', 'bg-danger', 'bg-warning'
         <div class="thumbnail position-relative"> 
             <a class="t-sm ww" href="<?php $this->permalink() ?>"> 
                 <img title="<?php $this->title() ?>" alt="<?php $this->title() ?>" src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' 
-                     data-src='<?php echo htmlspecialchars($coverImage, ENT_QUOTES); ?>' class='lazy' />
+                     data-src='<?php echo htmlspecialchars((string)$coverImage, ENT_QUOTES, 'UTF-8'); ?>' class='lazy' />
             </a>
             <div class="post-tags"> 
                 <span class="badge bg-danger"></span>
@@ -20,8 +20,8 @@ $colors = ['bg-primary', 'bg-secondary', 'bg-success', 'bg-danger', 'bg-warning'
             <h2 class="info-title"> 
                 <?php foreach($this->categories as $category): ?>
                 <a class="badge d-none d-md-inline-block <?php echo $colors[array_rand($colors)]; ?> ahfff"
-                   href="<?php echo $category['permalink']; ?>">
-                   <i class="fa-regular fa-folder-open"></i> <?php echo $category['name']; ?>
+                   href="<?php echo htmlspecialchars((string)$category['permalink'], ENT_QUOTES, 'UTF-8'); ?>">
+                   <i class="fa-regular fa-folder-open"></i> <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
                 </a> 
                 <?php endforeach; ?>
                 <a class="a-link puock-text" title="<?php $this->title() ?>"
@@ -49,8 +49,8 @@ $colors = ['bg-primary', 'bg-secondary', 'bg-success', 'bg-danger', 'bg-warning'
                 <div> 
                     <?php foreach($this->categories as $category): ?>
                     <a class="c-sub-a t-sm ml-md-2 line-h-20 d-inline-block d-md-none"
-                        href="<?php echo $category['permalink']; ?>">
-                        <i class="fa-regular fa-folder-open"></i> <?php echo $category['name']; ?>
+                        href="<?php echo htmlspecialchars((string)$category['permalink'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <i class="fa-regular fa-folder-open"></i> <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
                     </a> 
                     <?php endforeach; ?>
                     <span class="t-sm ml-md-2 c-sub line-h-20 d-none d-md-inline-block">

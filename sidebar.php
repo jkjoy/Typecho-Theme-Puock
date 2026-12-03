@@ -18,13 +18,19 @@
         </div>
         <?php endif;$stats = get_site_statistics();if (!empty($this->options->sidebarBlock) && in_array('ShowAdmin', $this->options->sidebarBlock)): ?>
         <!-- 个人信息 -->   
+         <?php
+         $pkSidebarBgRaw = !empty($this->options->bgUrl) ? (string)$this->options->bgUrl : '';
+         $pkSidebarBgSafe = ($pkSidebarBgRaw !== '' && (!function_exists('puock_is_safe_download_url') || puock_is_safe_download_url($pkSidebarBgRaw)))
+             ? $pkSidebarBgRaw
+             : $this->options->themeUrl . '/assets/img/cover.png';
+         ?>
          <div class="widget-puock-author widget">
-            <div class="header" style="background-image: url('<?php echo !empty($this->options->bgUrl) ? $this->options->bgUrl : $this->options->themeUrl('assets/img/cover.png'); ?>')">
-                <img src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy avatar' data-src='<?php echo $stats['avatar']; ?>' alt='<?php echo $stats['nickname']; ?>' title='<?php echo $stats['nickname']; ?>' />
+            <div class="header" style="background-image: url('<?php echo htmlspecialchars((string)$pkSidebarBgSafe, ENT_QUOTES, 'UTF-8'); ?>')">
+                <img src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy avatar' data-src='<?php echo htmlspecialchars((string)$stats['avatar'], ENT_QUOTES, 'UTF-8'); ?>' alt='<?php echo htmlspecialchars((string)$stats['nickname'], ENT_QUOTES, 'UTF-8'); ?>' title='<?php echo htmlspecialchars((string)$stats['nickname'], ENT_QUOTES, 'UTF-8'); ?>' />
             </div>
             <div class="content t-md puock-text">
                 <div class="text-center p-2">
-                    <div class="t-lg"><?php echo $stats['nickname']; ?></div>
+                    <div class="t-lg"><?php echo htmlspecialchars((string)$stats['nickname'], ENT_QUOTES, 'UTF-8'); ?></div>
                     <div class="mt10 t-sm"><?php $this->options->description(); ?></div>
                 </div>
                 <div class="row mt10">

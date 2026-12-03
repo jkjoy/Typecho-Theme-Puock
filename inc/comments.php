@@ -490,8 +490,8 @@ function getBrowsersInfo($userAgent) {
     }
 
     // 修正浏览器版本信息
-    if (preg_match('/\S+Browser/', $userAgent, $matches)) {
-        $chrome = $matches[0];
+    if (preg_match('/([A-Za-z0-9._-]+Browser)/', $userAgent, $matches)) {
+        $chrome = $matches[1];
         if ($deviceInfo['browser'] == 'Chrome' && $chrome !== 'Chrome') {
             $deviceInfo['browser'] = $chrome;
             if (preg_match('/Browser\/([\d.]+)/', $userAgent, $matches)) {
@@ -636,7 +636,8 @@ function commentApprove($widget, $email = NULL)
             if($linkSql){
                 $result['userLevel'] = '「博友」';
                 $result['bgColor'] = '#21b9bb';
-                $userDesc = '🔗'.$linkSql[0]['description'].'&#10;✌️'.$userDesc;
+                $safeLinkDesc = htmlspecialchars((string)($linkSql[0]['description'] ?? ''), ENT_QUOTES, 'UTF-8');
+                $userDesc = '🔗' . $safeLinkDesc . '&#10;✌️' . $userDesc;
             }
             
             $result['userDesc'] = $userDesc;
@@ -660,8 +661,10 @@ function commentApprove($widget, $email = NULL)
  * @return string 评论的永久链接
  */
 function getPermalinkFromCoid($coid) {
+	$coid = (int)$coid;
+	if ($coid <= 0) return '';
 	$db = Typecho_Db::get();
 	$row = $db->fetchRow($db->select('author')->from('table.comments')->where('coid = ? AND status = ?', $coid, 'approved'));
 	if (empty($row)) return '';
-	return '<a href="#comment-'.$coid.'" class="c-sub">@'.$row['author'].'</a>';
+	return '<a href="#comment-'.$coid.'" class="c-sub">@'.htmlspecialchars((string)$row['author'], ENT_QUOTES, 'UTF-8').'</a>';
 }

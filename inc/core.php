@@ -15,32 +15,27 @@ define('__TYPECHO_GRAVATAR_PREFIX__', $gravatarPrefix);
 * 文章浏览数统计
 */
 function get_post_view($archive) {
-    $cid = $archive->cid;
+    $cid = (int)$archive->cid;
     $db = Typecho_Db::get();
     $prefix = $db->getPrefix();
-    if (!array_key_exists('views', $db->fetchRow($db->select()->from('table.contents')))) {
+    $sample = $db->fetchRow($db->select()->from('table.contents')->limit(1));
+    if (is_array($sample) && !array_key_exists('views', $sample)) {
         $db->query('ALTER TABLE `' . $prefix . 'contents` ADD `views` INT(10) DEFAULT 0;');
         echo 0;
         return;
     }
     $row = $db->fetchRow($db->select('views')->from('table.contents')->where('cid = ?', $cid));
-    if ($archive->is('single')) {
+    if ($row && $archive->is('single')) {
         $views = Typecho_Cookie::get('extend_contents_views');
-        if (empty($views)) {
-            $views = array();
-        } else {
-            $views = explode(',', $views);
-        }
-        if (!in_array($cid, $views)) {
+        $views = empty($views) ? array() : array_map('intval', explode(',', $views));
+        if (!in_array($cid, $views, true)) {
             $currentViews = isset($row['views']) ? (int)$row['views'] : 0;
             $db->query($db->update('table.contents')->rows(array('views' => $currentViews + 1))->where('cid = ?', $cid));
-            array_push($views, $cid);
-            $views = implode(',', $views);
-            Typecho_Cookie::set('extend_contents_views', $views); //记录查看cookie
-            
+            $views[] = $cid;
+            Typecho_Cookie::set('extend_contents_views', implode(',', array_unique($views))); //记录查看cookie
         }
     }
-    echo $row['views'] ?? 0;
+    echo (int)($row['views'] ?? 0);
 }
 
 /*
@@ -48,16 +43,17 @@ function get_post_view($archive) {
 */
 // 点赞显示函数
 function get_post_like($archive) {
-    $cid = $archive->cid;
+    $cid = (int)$archive->cid;
     $db = Typecho_Db::get();
     $prefix = $db->getPrefix();
-    if (!array_key_exists('likes', $db->fetchRow($db->select()->from('table.contents')))) {
+    $sample = $db->fetchRow($db->select()->from('table.contents')->limit(1));
+    if (is_array($sample) && !array_key_exists('likes', $sample)) {
         $db->query('ALTER TABLE `' . $prefix . 'contents` ADD `likes` INT(10) DEFAULT 0;');
         echo 0;
         return;
     }
     $row = $db->fetchRow($db->select('likes')->from('table.contents')->where('cid = ?', $cid));
-    echo $row['likes'] ?? 0;
+    echo (int)($row['likes'] ?? 0);
 }
 
 /**

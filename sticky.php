@@ -2,10 +2,18 @@
 $sticky = $this->options->sticky;
 $db = Typecho_Db::get();
 $pageSize = $this->options->pageSize;
+$sticky_cids = [];
 if ($sticky && !empty(trim($sticky))) {
-    $sticky_cids = array_filter(explode('|', $sticky));
-    if (!empty($sticky_cids)) {
-        $sticky_html = '<span class="badge bg-danger"><i class="fa fa-bolt-lightning"></i>置顶</span>';  
+    foreach (explode('|', $sticky) as $rawCid) {
+        $rawCid = trim($rawCid);
+        if ($rawCid !== '' && ctype_digit($rawCid) && (int)$rawCid > 0) {
+            $sticky_cids[] = (int)$rawCid;
+        }
+    }
+    $sticky_cids = array_values(array_unique($sticky_cids));
+}
+if (!empty($sticky_cids)) {
+    $sticky_html = '<span class="badge bg-danger"><i class="fa fa-bolt-lightning"></i>置顶</span>';  
         // 保存原始对象状态
         $originalRows = $this->row;
         $originalStack = $this->stack;
@@ -20,13 +28,11 @@ if ($sticky && !empty(trim($sticky))) {
         // $this->setTotal(max($totalOriginal - $stickyCount, 0));       
         if (isset($this->currentPage) && $this->currentPage == 1) {
             // 查询置顶文章
-            $selectSticky = $this->select()->where('type = ?', 'post');
-            foreach ($sticky_cids as $i => $cid) {
-                if ($i == 0) 
-                    $selectSticky->where('cid = ?', $cid);
-                else 
-                    $selectSticky->orWhere('cid = ?', $cid);
-            }
+            $selectSticky = $this->select()
+                ->where('type = ?', 'post')
+                ->where('status = ?', 'publish')
+                ->where('password IS NULL')
+                ->where('table.contents.cid IN (' . implode(',', $sticky_cids) . ')');
             $stickyPosts = $db->fetchAll($selectSticky);
             
             // 添加置顶文章到结果集
@@ -48,68 +54,66 @@ if ($sticky && !empty(trim($sticky))) {
             $standardPageSize = $pageSize;
         }      
         // 查询普通文章
+        $uid = $this->user->hasLogin() ? (int)$this->user->uid : 0;
         if ($this->currentPage == 1) {
             // 第一页需要排除置顶文章并限制数量
             $selectNormal = $this->select()
                 ->where('type = ?', 'post')
-                ->where('status = ?', 'publish')
                 ->where('created < ?', time());
-                
+            if ($uid > 0) {
+                $selectNormal->where('(status = ? OR (authorId = ? AND status = ?))', 'publish', $uid, 'private');
+            } else {
+                $selectNormal->where('status = ?', 'publish');
+            }
+
             // 排除所有置顶文章
             foreach ($sticky_cids as $cid) {
                 $selectNormal->where('table.contents.cid != ?', $cid);
             }
-            
+
             $selectNormal->order('created', Typecho_Db::SORT_DESC)
                 ->limit($standardPageSize)
                 ->offset(0);
         } else {
             $offset = ($this->currentPage - 1) * $pageSize - count($sticky_cids);
             $offset = max($offset, 0); // 确保偏移量不为负
-            
+
             $selectNormal = $this->select()
                 ->where('type = ?', 'post')
-                ->where('status = ?', 'publish')
                 ->where('created < ?', time());
-                
+            if ($uid > 0) {
+                $selectNormal->where('(status = ? OR (authorId = ? AND status = ?))', 'publish', $uid, 'private');
+            } else {
+                $selectNormal->where('status = ?', 'publish');
+            }
+
             // 排除所有置顶文章
             foreach ($sticky_cids as $cid) {
                 $selectNormal->where('table.contents.cid != ?', $cid);
             }
-            
+
             $selectNormal->order('created', Typecho_Db::SORT_DESC)
                 ->limit($pageSize)
                 ->offset($offset);
         }
-    } else {
-        // 没有有效的置顶文章ID，正常查询
-        $selectNormal = $this->select()
-            ->where('type = ?', 'post')
-            ->where('status = ?', 'publish')
-            ->where('created < ?', time())
-            ->order('created', Typecho_Db::SORT_DESC)
-            ->page(isset($this->currentPage) ? $this->currentPage : 1, $pageSize);
-    }
 } else {
     // 没有设置置顶文章，正常查询
+    $uid = $this->user->hasLogin() ? (int)$this->user->uid : 0;
     $selectNormal = $this->select()
         ->where('type = ?', 'post')
-        ->where('status = ?', 'publish')
-        ->where('created < ?', time())
-        ->order('created', Typecho_Db::SORT_DESC)
-        ->page(isset($this->currentPage) ? $this->currentPage : 1, $pageSize);
-}
-// 添加私有文章查询条件
-if ($this->user->hasLogin()) {
-    $uid = $this->user->uid;
-    if ($uid) {
-        $selectNormal->orWhere('authorId = ? AND status = ?', $uid, 'private');
+        ->where('created < ?', time());
+    if ($uid > 0) {
+        $selectNormal->where('(status = ? OR (authorId = ? AND status = ?))', 'publish', $uid, 'private');
+    } else {
+        $selectNormal->where('status = ?', 'publish');
     }
+    $selectNormal->order('created', Typecho_Db::SORT_DESC)
+        ->page(isset($this->currentPage) ? $this->currentPage : 1, $pageSize);
 }
 // 获取普通文章
 $normalPosts = $db->fetchAll($selectNormal);
 // 如果没有置顶文章或在前面的代码中没有重置对象状态，则在这里重置
-if (empty($sticky) || empty(trim($sticky)) || empty($sticky_cids)) {
+if (empty($sticky_cids)) {
     $this->row = [];
     $this->stack = [];
     $this->length = 0;

@@ -21,6 +21,7 @@ function getRandomPost() {
         ->from('table.contents')
         ->where('status = ?', 'publish')
         ->where('type = ?', 'post')
+        ->where('password IS NULL')
         ->where('created <= ?', time());
     $countResult = $db->fetchRow($countSql);
     $total = $countResult['count'];
@@ -34,6 +35,7 @@ function getRandomPost() {
             ->from('table.contents')
             ->where('status = ?', 'publish')
             ->where('type = ?', 'post')
+            ->where('password IS NULL')
             ->where('created <= ?', time())
             ->limit(1)
             ->offset($offset);

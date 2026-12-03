@@ -27,7 +27,7 @@ if (!defined('DEBUG_ON')) define('DEBUG_ON', false);                            
 if (!defined('DEBUG_LEVEL')) define('DEBUG_LEVEL', 1);                                // Debug level 1 is less noisy and 3 is the most noisy
 if (!defined('MEMORY_LIMIT')) define('MEMORY_LIMIT', '30M');                            // Set PHP memory limit
 if (!defined('BLOCK_EXTERNAL_LEECHERS')) define('BLOCK_EXTERNAL_LEECHERS', false);                // If the image or webshot is being loaded on an external site, display a red "No Hotlinking" gif.
-if (!defined('DISPLAY_ERROR_MESSAGES')) define('DISPLAY_ERROR_MESSAGES', true);                // Display error messages. Set to false to turn off errors (good for production websites)
+if (!defined('DISPLAY_ERROR_MESSAGES')) define('DISPLAY_ERROR_MESSAGES', false);                // Display error messages. Set to false to turn off errors (good for production websites)
 //Image fetching and caching
 if (!defined('ALLOW_EXTERNAL')) define('ALLOW_EXTERNAL', TRUE);                        // Allow image fetching from external websites. Will check against ALLOWED_SITES if ALLOW_ALL_EXTERNAL_SITES is false
 if (!defined('ALLOW_ALL_EXTERNAL_SITES')) define('ALLOW_ALL_EXTERNAL_SITES', false);                // Less secure.
@@ -155,6 +155,7 @@ class timthumb
     protected $filePrependSecurityBlock = "<?php die('Execution denied!'); //"; //Designed to have three letter mime type, space, question mark and greater than symbol appended. 6 bytes total.
     protected static $curlDataWritten = 0;
     protected static $curlFH = false;
+    protected static $curlRedirectUrl = '';
 
     protected function puockIsSignedExternalRequest(): bool
     {
@@ -178,6 +179,124 @@ class timthumb
         $payload = $srcParam . '|' . $w . '|' . $h . '|' . $zc . '|' . $q;
         $expected = hash_hmac('sha256', $payload, PUOCK_TIMTHUMB_KEY);
         return function_exists('hash_equals') ? hash_equals($expected, $sig) : ($expected === $sig);
+    }
+
+    protected static function puockIsPublicIp(string $ip): bool
+    {
+        $ip = trim($ip, "[] \t\r\n");
+        if ($ip === '') return false;
+
+        $packed = @inet_pton($ip);
+        if ($packed === false) return false;
+
+        if (strlen($packed) === 16) {
+            // Unwrap IPv4-mapped IPv6 (::ffff:a.b.c.d)
+            if (substr($packed, 0, 12) === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff") {
+                $ip = inet_ntop(substr($packed, 12, 4));
+                if ($ip === false) return false;
+                $packed = @inet_pton($ip);
+                if ($packed === false) return false;
+            }
+        }
+
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            return false;
+        }
+
+        if (strlen($packed) === 4) {
+            $long = unpack('N', $packed)[1];
+            // Block 0.0.0.0/8, 100.64.0.0/10 (CGNAT), 224.0.0.0/4 (Multicast+)
+            if (($long & 0xFF000000) === 0x00000000) return false;
+            if (($long & 0xFFC00000) === 0x64400000) return false;
+            if (($long & 0xF0000000) >= 0xE0000000) return false;
+        } else {
+            // Block unspecified (::), loopback (::1), multicast (ff00::/8)
+            if ($packed === str_repeat("\x00", 16)) return false;
+            if ($packed === str_repeat("\x00", 15) . "\x01") return false;
+            if (ord($packed[0]) === 0xFF) return false;
+        }
+
+        return true;
+    }
+
+    protected function puockResolveSafeTarget(string $url): ?array
+    {
+        $parts = @parse_url($url);
+        if (!is_array($parts)) return null;
+
+        $scheme = strtolower((string)($parts['scheme'] ?? ''));
+        if (!in_array($scheme, ['http', 'https'], true)) return null;
+        if (isset($parts['user']) || isset($parts['pass'])) return null;
+
+        $host = trim((string)($parts['host'] ?? ''));
+        if ($host === '') return null;
+        $hostClean = trim($host, '[]');
+
+        $port = isset($parts['port']) ? (int)$parts['port'] : ($scheme === 'https' ? 443 : 80);
+        if (!in_array($port, [80, 443, 8080, 8443], true)) return null;
+
+        if (filter_var($hostClean, FILTER_VALIDATE_IP) !== false) {
+            if (!self::puockIsPublicIp($hostClean)) return null;
+            return ['host' => $hostClean, 'port' => $port, 'ip' => $hostClean];
+        }
+
+        $ips = [];
+        if (function_exists('dns_get_record')) {
+            $records = @dns_get_record($hostClean, DNS_A | DNS_AAAA);
+            if (is_array($records)) {
+                foreach ($records as $rec) {
+                    if (!empty($rec['ip'])) $ips[] = $rec['ip'];
+                    if (!empty($rec['ipv6'])) $ips[] = $rec['ipv6'];
+                }
+            }
+        }
+        if (empty($ips) && function_exists('gethostbynamel')) {
+            $v4 = @gethostbynamel($hostClean);
+            if (is_array($v4)) {
+                $ips = array_merge($ips, $v4);
+            }
+        }
+
+        $ips = array_values(array_unique($ips));
+        if (empty($ips)) return null;
+
+        $preferredIp = null;
+        foreach ($ips as $ip) {
+            if (!self::puockIsPublicIp($ip)) {
+                return null;
+            }
+            if ($preferredIp === null && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                $preferredIp = $ip;
+            }
+        }
+        if ($preferredIp === null) {
+            $preferredIp = $ips[0];
+        }
+
+        return ['host' => $hostClean, 'port' => $port, 'ip' => $preferredIp];
+    }
+
+    protected static function puockResolveRedirectLocation(string $baseUrl, string $location): string
+    {
+        $location = trim($location);
+        if ($location === '' || preg_match('/[\r\n\x00]/', $location)) return '';
+        if (preg_match('#^https?://#i', $location)) return $location;
+
+        $base = @parse_url($baseUrl);
+        if (!is_array($base) || empty($base['scheme']) || empty($base['host'])) return '';
+        $scheme = strtolower((string)$base['scheme']);
+        $host = (string)$base['host'];
+        $port = isset($base['port']) ? (':' . (int)$base['port']) : '';
+
+        if (strpos($location, '//') === 0) {
+            return $scheme . ':' . $location;
+        }
+        if ($location[0] === '/') {
+            return $scheme . '://' . $host . $port . $location;
+        }
+        $basePath = (string)($base['path'] ?? '/');
+        $dir = preg_replace('#/[^/]*$#', '/', $basePath);
+        return $scheme . '://' . $host . $port . $dir . $location;
     }
 
     public static function start()
@@ -212,7 +331,7 @@ class timthumb
         global $ALLOWED_SITES;
         $this->startTime = microtime(true);
         date_default_timezone_set('UTC');
-        $this->debug(1, "Starting new request from " . $this->getIP() . " to " . $_SERVER['REQUEST_URI']);
+        $this->debug(1, "Starting new request from " . $this->getIP() . " to " . ($_SERVER['REQUEST_URI'] ?? ''));
         $this->calcDocRoot();
         //On windows systems I'm assuming fileinode returns an empty string or a number that doesn't change. Check this.
         $this->salt = @filemtime(__FILE__) . '-' . @fileinode(__FILE__);
@@ -235,19 +354,24 @@ class timthumb
         //Clean the cache before we do anything because we don't want the first visitor after FILE_CACHE_TIME_BETWEEN_CLEANS expires to get a stale image.
         $this->cleanCache();
 
-        $this->myHost = preg_replace('/^www\./i', '', $_SERVER['HTTP_HOST']);
-        $this->src = $this->param('src');
+        $rawHost = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? '')));
+        $rawHost = preg_replace('/:\d+$/', '', $rawHost);
+        $rawHost = preg_replace('/^www\./i', '', $rawHost);
+        $this->myHost = preg_match('/^[a-z0-9.-]+$/i', $rawHost) ? $rawHost : '';
+        $this->src = (string)$this->param('src');
         if(strpos($this->src,"http://")===false && strpos($this->src,"https://")===false){
             $this->src = self::safe_base64_decode($this->src);
         }
         $this->url = parse_url($this->src);
-        $this->src = preg_replace('/https?:\/\/(?:www\.)?' . $this->myHost . '/i', '', $this->src);
+        if ($this->myHost !== '') {
+            $this->src = preg_replace('/^https?:\/\/(?:www\.)?' . preg_quote($this->myHost, '/') . '(?=[\/?#]|$)/i', '', $this->src);
+        }
 
         if (strlen($this->src) <= 3) {
             $this->error("No image specified");
             return false;
         }
-        if (BLOCK_EXTERNAL_LEECHERS && array_key_exists('HTTP_REFERER', $_SERVER) && (!preg_match('/^https?:\/\/(?:www\.)?' . $this->myHost . '(?:$|\/)/i', $_SERVER['HTTP_REFERER']))) {
+        if (BLOCK_EXTERNAL_LEECHERS && array_key_exists('HTTP_REFERER', $_SERVER) && ($this->myHost === '' || !preg_match('/^https?:\/\/(?:www\.)?' . preg_quote($this->myHost, '/') . '(?:$|\/|:)/i', $_SERVER['HTTP_REFERER']))) {
             // base64 encoded red image that says 'no hotlinkers'
             // nothing to worry about! :)
             $imgData = base64_decode("R0lGODlhUAAMAIAAAP8AAP///yH5BAAHAP8ALAAAAABQAAwAAAJpjI+py+0Po5y0OgAMjjv01YUZ\nOGplhWXfNa6JCLnWkXplrcBmW+spbwvaVr/cDyg7IoFC2KbYVC2NQ5MQ4ZNao9Ynzjl9ScNYpneb\nDULB3RP6JuPuaGfuuV4fumf8PuvqFyhYtjdoeFgAADs=");
@@ -271,34 +395,56 @@ class timthumb
             return false;
         }
         if ($this->isURL) {
-            $allowAllExternal = ALLOW_ALL_EXTERNAL_SITES;
-            if (defined('PUOCK_TIMTHUMB_ALLOW_ALL_EXTERNAL') && PUOCK_TIMTHUMB_ALLOW_ALL_EXTERNAL) {
-                $allowAllExternal = true;
-            }
-            if ($this->puockIsSignedExternalRequest()) {
-                $this->debug(2, "External URL is allowed by Puock signed request.");
-            } elseif ($allowAllExternal) {
-                $this->debug(2, "Fetching from all external sites is enabled.");
-            } else {
-                $this->debug(2, "Fetching only from selected external sites is enabled.");
-                $allowed = false;
-                foreach ($ALLOWED_SITES as $site) {
-                    if ((strtolower(substr($this->url['host'], -strlen($site) - 1)) === strtolower(".$site")) || (strtolower($this->url['host']) === strtolower($site))) {
-                        $this->debug(3, "URL hostname {$this->url['host']} matches $site so allowing.");
-                        $allowed = true;
-                    }
+            $requireSig = defined('PUOCK_TIMTHUMB_REQUIRE_SIG') && PUOCK_TIMTHUMB_REQUIRE_SIG;
+            if ($requireSig) {
+                if ($this->param('webshot')) {
+                    return $this->error("Webshot is not allowed.");
                 }
-                if (!$allowed) {
-                    return $this->error("You may not fetch images from that site. To enable this site in timthumb, you can either add it to \$ALLOWED_SITES and set ALLOW_EXTERNAL=true. Or you can set ALLOW_ALL_EXTERNAL_SITES=true, depending on your security needs.");
+                if (!$this->puockIsSignedExternalRequest()) {
+                    return $this->error("Invalid or missing signature for external URL.");
+                }
+                $this->debug(2, "External URL is allowed by Puock signed request.");
+            } else {
+                $allowAllExternal = ALLOW_ALL_EXTERNAL_SITES;
+                if (defined('PUOCK_TIMTHUMB_ALLOW_ALL_EXTERNAL') && PUOCK_TIMTHUMB_ALLOW_ALL_EXTERNAL) {
+                    $allowAllExternal = true;
+                }
+                if ($this->puockIsSignedExternalRequest()) {
+                    $this->debug(2, "External URL is allowed by Puock signed request.");
+                } elseif ($allowAllExternal) {
+                    $this->debug(2, "Fetching from all external sites is enabled.");
+                } else {
+                    $this->debug(2, "Fetching only from selected external sites is enabled.");
+                    $allowed = false;
+                    foreach ($ALLOWED_SITES as $site) {
+                        if ((strtolower(substr($this->url['host'], -strlen($site) - 1)) === strtolower(".$site")) || (strtolower($this->url['host']) === strtolower($site))) {
+                            $this->debug(3, "URL hostname {$this->url['host']} matches $site so allowing.");
+                            $allowed = true;
+                        }
+                    }
+                    if (!$allowed) {
+                        return $this->error("You may not fetch images from that site.");
+                    }
                 }
             }
         }
 
         $cachePrefix = ($this->isURL ? '_ext_' : '_int_');
         if ($this->isURL) {
-            $arr = explode('&', $_SERVER ['QUERY_STRING']);
-            asort($arr);
-            $this->cachefile = $this->cacheDirectory . '/' . FILE_CACHE_PREFIX . $cachePrefix . md5($this->salt . implode('', $arr) . $this->fileCacheVersion) . FILE_CACHE_SUFFIX;
+            if (defined('PUOCK_TIMTHUMB_REQUIRE_SIG') && PUOCK_TIMTHUMB_REQUIRE_SIG) {
+                $canonicalCacheKey = implode('|', [
+                    (string)$this->src,
+                    (int)$this->param('w', 0),
+                    (int)$this->param('h', 0),
+                    (int)$this->param('zc', DEFAULT_ZC),
+                    (int)$this->param('q', DEFAULT_Q),
+                ]);
+                $this->cachefile = $this->cacheDirectory . '/' . FILE_CACHE_PREFIX . $cachePrefix . md5($this->salt . $canonicalCacheKey . $this->fileCacheVersion) . FILE_CACHE_SUFFIX;
+            } else {
+                $arr = explode('&', $_SERVER ['QUERY_STRING']);
+                asort($arr);
+                $this->cachefile = $this->cacheDirectory . '/' . FILE_CACHE_PREFIX . $cachePrefix . md5($this->salt . implode('', $arr) . $this->fileCacheVersion) . FILE_CACHE_SUFFIX;
+            }
         } else {
             $this->localImage = $this->getLocalImagePath($this->src);
             if (!$this->localImage) {
@@ -474,7 +620,8 @@ class timthumb
 
     protected function serveErrors()
     {
-        header($_SERVER['SERVER_PROTOCOL'] . ' 400 Bad Request');
+        header(($_SERVER['SERVER_PROTOCOL'] ?? 'HTTP/1.1') . ' 400 Bad Request');
+        header('Content-Type: text/html; charset=UTF-8');
         if (!DISPLAY_ERROR_MESSAGES) {
             return;
         }
@@ -588,11 +735,12 @@ class timthumb
         $new_height = (int)abs($this->param('h', 0));
         $zoom_crop = (int)$this->param('zc', DEFAULT_ZC);
         $quality = (int)abs($this->param('q', DEFAULT_Q));
-        $align = $this->cropTop ? 't' : $this->param('a', 'c');
-        $filters = $this->param('f', DEFAULT_F);
-        $sharpen = (bool)$this->param('s', DEFAULT_S);
-        $canvas_color = $this->param('cc', DEFAULT_CC);
-        $canvas_trans = (bool)$this->param('ct', '1');
+        $isSignedRemote = $this->isURL && defined('PUOCK_TIMTHUMB_REQUIRE_SIG') && PUOCK_TIMTHUMB_REQUIRE_SIG;
+        $align = $this->cropTop ? 't' : ($isSignedRemote ? 'c' : $this->param('a', 'c'));
+        $filters = $isSignedRemote ? DEFAULT_F : $this->param('f', DEFAULT_F);
+        $sharpen = $isSignedRemote ? (bool)DEFAULT_S : (bool)$this->param('s', DEFAULT_S);
+        $canvas_color = $isSignedRemote ? DEFAULT_CC : $this->param('cc', DEFAULT_CC);
+        $canvas_trans = $isSignedRemote ? true : (bool)$this->param('ct', '1');
 
         // set default width and height if neither are set already
         if ($new_width == 0 && $new_height == 0) {
@@ -923,50 +1071,58 @@ class timthumb
 
     protected function getLocalImagePath($src)
     {
-        $src = ltrim($src, '/'); //strip off the leading '/'
+        $src = str_replace("\0", '', (string)$src);
+        $src = ltrim($src, '/\\');
         if (!$this->docRoot) {
             $this->debug(3, "We have no document root set, so as a last resort, lets check if the image is in the current dir and serve that.");
-            //We don't support serving images outside the current dir if we don't have a doc root for security reasons.
-            $file = preg_replace('/^.*?([^\/\\\\]+)$/', '$1', $src); //strip off any path info and just leave the filename.
-            if (is_file($file)) {
-                return $this->realpath($file);
+            $file = preg_replace('/^.*?([^\/\\\\]+)$/', '$1', $src);
+            $real = $this->realpath($file);
+            $cwdReal = realpath(__DIR__);
+            if ($real && $cwdReal && is_file($real)) {
+                $realNorm = str_replace('\\', '/', $real);
+                $cwdNorm = rtrim(str_replace('\\', '/', $cwdReal), '/');
+                $inCwd = (DIRECTORY_SEPARATOR === '\\')
+                    ? (stripos($realNorm, $cwdNorm . '/') === 0)
+                    : (strpos($realNorm, $cwdNorm . '/') === 0);
+                if ($inCwd) return $real;
             }
-            return $this->error("Could not find your website document root and the file specified doesn't exist in timthumbs directory. We don't support serving files outside timthumb's directory without a document root for security reasons.");
-        } else if (!is_dir($this->docRoot)) {
+            return $this->error("Could not find your website document root and the file specified doesn't exist in timthumbs directory.");
+        } elseif (!is_dir($this->docRoot)) {
             $this->error("Server path does not exist. Ensure variable \$_SERVER['DOCUMENT_ROOT'] is set correctly");
+            return false;
         }
 
-        //Do not go past this point without docRoot set
-
-        //Try src under docRoot
-        if (file_exists($this->docRoot . '/' . $src)) {
-            $this->debug(3, "Found file as " . $this->docRoot . '/' . $src);
-            $real = $this->realpath($this->docRoot . '/' . $src);
-            if (stripos($real, $this->docRoot) === 0) {
-                return $real;
-            } else {
-                $this->debug(1, "Security block: The file specified occurs outside the document root.");
-                //allow search to continue
-            }
+        $docRootReal = realpath($this->docRoot);
+        if ($docRootReal === false) {
+            return false;
         }
-        //Check absolute paths and then verify the real path is under doc root
-        $absolute = $this->realpath('/' . $src);
-        if ($absolute && file_exists($absolute)) { //realpath does file_exists check, so can probably skip the exists check here
-            $this->debug(3, "Found absolute path: $absolute");
-            if (!$this->docRoot) {
-                $this->sanityFail("docRoot not set when checking absolute path.");
+        $docRootNorm = rtrim(str_replace('\\', '/', $docRootReal), '/');
+        $isUnderDocRoot = function (string $candidatePath) use ($docRootNorm): ?string {
+            $real = realpath($candidatePath);
+            if ($real === false || !is_file($real)) {
+                return null;
             }
-            if (stripos($absolute, $this->docRoot) === 0) {
-                return $absolute;
-            } else {
-                $this->debug(1, "Security block: The file specified occurs outside the document root.");
-                //and continue search
-            }
+            $realNorm = str_replace('\\', '/', $real);
+            $prefix = $docRootNorm . '/';
+            $inRoot = (DIRECTORY_SEPARATOR === '\\')
+                ? (strcasecmp($realNorm, $docRootNorm) === 0 || stripos($realNorm, $prefix) === 0)
+                : ($realNorm === $docRootNorm || strpos($realNorm, $prefix) === 0);
+            return $inRoot ? $real : null;
+        };
+
+        $found = $isUnderDocRoot($this->docRoot . '/' . $src);
+        if ($found !== null) {
+            $this->debug(3, "Found file as " . $found);
+            return $found;
+        }
+
+        $foundAbs = $isUnderDocRoot('/' . $src);
+        if ($foundAbs !== null) {
+            $this->debug(3, "Found absolute path: $foundAbs");
+            return $foundAbs;
         }
 
         $base = $this->docRoot;
-
-        // account for Windows directory structure
         if (strstr($_SERVER['SCRIPT_FILENAME'], ':')) {
             $sub_directories = explode('\\', str_replace($this->docRoot, '', $_SERVER['SCRIPT_FILENAME']));
         } else {
@@ -975,16 +1131,10 @@ class timthumb
 
         foreach ($sub_directories as $sub) {
             $base .= $sub . '/';
-            $this->debug(3, "Trying file as: " . $base . $src);
-            if (file_exists($base . $src)) {
-                $this->debug(3, "Found file as: " . $base . $src);
-                $real = $this->realpath($base . $src);
-                if (stripos($real, $this->realpath($this->docRoot)) === 0) {
-                    return $real;
-                } else {
-                    $this->debug(1, "Security block: The file specified occurs outside the document root.");
-                    //And continue search
-                }
+            $foundSub = $isUnderDocRoot($base . $src);
+            if ($foundSub !== null) {
+                $this->debug(3, "Found file as: " . $foundSub);
+                return $foundSub;
             }
         }
         return false;
@@ -992,14 +1142,7 @@ class timthumb
 
     protected function realpath($path)
     {
-        //try to remove any relative paths
-        $remove_relatives = '/\w+\/\.\.\//';
-        while (preg_match($remove_relatives, $path)) {
-            $path = preg_replace($remove_relatives, '', $path);
-        }
-        //if any remain use PHP realpath to strip them out, otherwise return $path
-        //if using realpath, any symlinks will also be resolved
-        return preg_match('#^\.\./|/\.\./#', $path) ? realpath($path) : $path;
+        return realpath((string)$path);
     }
 
     protected function toDelete($name)
@@ -1065,8 +1208,8 @@ class timthumb
 
     protected function serveExternalImage()
     {
-        if (!preg_match('/^https?:\/\/[a-zA-Z0-9\-\.]+/i', $this->src)) {
-            $this->error("Invalid URL supplied.");
+        if (!preg_match('/^https?:\/\/[a-zA-Z0-9\-\.\[\]:]+/i', $this->src) || $this->puockResolveSafeTarget($this->src) === null) {
+            $this->error("Invalid or blocked URL supplied.");
             return false;
         }
         $tempfile = tempnam($this->cacheDirectory, 'timthumb');
@@ -1077,7 +1220,7 @@ class timthumb
             @unlink($this->cachefile);
             touch($this->cachefile);
             $this->debug(3, "Error fetching URL: " . $this->lastURLError);
-            $this->error("Error reading the URL you specified from remote host." . $this->lastURLError);
+            $this->error("Error reading the URL you specified from remote host.");
             return false;
         }
 
@@ -1086,7 +1229,7 @@ class timthumb
             $this->debug(3, "Remote file has invalid mime type: $mimeType");
             @unlink($this->cachefile);
             touch($this->cachefile);
-            $this->error("The remote file is not a valid image. Mimetype = '" . $mimeType . "'" . $tempfile);
+            $this->error("The remote file is not a valid image.");
             return false;
         }
         if ($this->processImageAndWriteToCache($tempfile)) {
@@ -1095,6 +1238,14 @@ class timthumb
         } else {
             return false;
         }
+    }
+
+    public static function curlHeader($ch, $headerLine)
+    {
+        if (preg_match('/^Location:\s*(.+)$/i', trim($headerLine), $m)) {
+            self::$curlRedirectUrl = trim($m[1]);
+        }
+        return strlen($headerLine);
     }
 
     public static function curlWrite($h, $d)
@@ -1306,66 +1457,122 @@ class timthumb
     protected function getURL($url, $tempfile)
     {
         $this->lastURLError = false;
-        $url = preg_replace('/ /', '%20', $url);
-        if (function_exists('curl_init')) {
-            $this->debug(3, "Curl is installed so using it to fetch URL.");
-            self::$curlFH = fopen($tempfile, 'w');
-            if (!self::$curlFH) {
-                $this->error("Could not open $tempfile for writing.");
-                return false;
-            }
-            self::$curlDataWritten = 0;
-            $this->debug(3, "Fetching url with curl: $url");
-            $curl = curl_init($url);
-            curl_setopt($curl, CURLOPT_TIMEOUT, CURL_TIMEOUT);
-            curl_setopt($curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 6.1) AppleWebKit/534.30 (KHTML, like Gecko) Chrome/12.0.742.122 Safari/534.30");
-            curl_setopt($curl, CURLOPT_RETURNTRANSFER, TRUE);
-            curl_setopt($curl, CURLOPT_HEADER, 0);
-            curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, FALSE);
-            curl_setopt($curl, CURLOPT_WRITEFUNCTION, 'timthumb::curlWrite');
-            @curl_setopt($curl, CURLOPT_FOLLOWLOCATION, true);
-            @curl_setopt($curl, CURLOPT_MAXREDIRS, 10);
+        $currentUrl = preg_replace('/ /', '%20', (string)$url);
+        $maxRedirects = 3;
 
-            $curlResult = curl_exec($curl);
-            fclose(self::$curlFH);
-            $httpStatus = curl_getinfo($curl, CURLINFO_HTTP_CODE);
-            if ($httpStatus == 404) {
-                $this->set404();
-            }
-            if ($httpStatus == 302) {
-                $this->error("External Image is Redirecting. Try alternate image url");
+        for ($hop = 0; $hop <= $maxRedirects; $hop++) {
+            $target = $this->puockResolveSafeTarget($currentUrl);
+            if ($target === null) {
+                $this->lastURLError = 'Blocked unsafe or private remote target.';
                 return false;
             }
-            if ($curlResult) {
-                curl_close($curl);
-                return true;
-            } else {
-                $this->lastURLError = curl_error($curl);
-                curl_close($curl);
-                return false;
-            }
-        } else {
-            $img = @file_get_contents($url);
-            if ($img === false) {
-                $err = error_get_last();
-                if (is_array($err) && $err['message']) {
-                    $this->lastURLError = $err['message'];
-                } else {
-                    $this->lastURLError = $err;
+
+            if (function_exists('curl_init')) {
+                $this->debug(3, "Curl is installed so using it to fetch URL.");
+                self::$curlFH = fopen($tempfile, 'wb');
+                if (!self::$curlFH) {
+                    $this->error("Could not open temporary file for writing.");
+                    return false;
                 }
-                if (preg_match('/404/', $this->lastURLError)) {
+                self::$curlDataWritten = 0;
+                self::$curlRedirectUrl = '';
+                $this->debug(3, "Fetching url with curl: $currentUrl");
+                $curl = curl_init($currentUrl);
+                curl_setopt($curl, CURLOPT_TIMEOUT, CURL_TIMEOUT);
+                curl_setopt($curl, CURLOPT_CONNECTTIMEOUT, min(10, CURL_TIMEOUT));
+                curl_setopt($curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 6.1) AppleWebKit/534.30 (KHTML, like Gecko) Chrome/12.0.742.122 Safari/534.30");
+                curl_setopt($curl, CURLOPT_RETURNTRANSFER, TRUE);
+                curl_setopt($curl, CURLOPT_HEADER, 0);
+                curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, TRUE);
+                curl_setopt($curl, CURLOPT_SSL_VERIFYHOST, 2);
+                curl_setopt($curl, CURLOPT_HEADERFUNCTION, 'timthumb::curlHeader');
+                curl_setopt($curl, CURLOPT_WRITEFUNCTION, 'timthumb::curlWrite');
+                @curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false);
+                if (defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) {
+                    @curl_setopt($curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+                    @curl_setopt($curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+                }
+                if (defined('CURLOPT_RESOLVE')) {
+                    @curl_setopt($curl, CURLOPT_RESOLVE, [$target['host'] . ':' . $target['port'] . ':' . $target['ip']]);
+                }
+
+                $curlResult = curl_exec($curl);
+                fclose(self::$curlFH);
+                self::$curlFH = false;
+                $httpStatus = (int)curl_getinfo($curl, CURLINFO_HTTP_CODE);
+                $curlErr = curl_error($curl);
+                curl_close($curl);
+
+                if ($httpStatus >= 300 && $httpStatus < 400 && self::$curlRedirectUrl !== '') {
+                    $nextUrl = self::puockResolveRedirectLocation($currentUrl, self::$curlRedirectUrl);
+                    if ($nextUrl === '') {
+                        $this->lastURLError = 'Invalid redirect target.';
+                        return false;
+                    }
+                    $currentUrl = preg_replace('/ /', '%20', $nextUrl);
+                    continue;
+                }
+
+                if ($httpStatus == 404) {
                     $this->set404();
                 }
-
+                if ($curlResult && $httpStatus >= 200 && $httpStatus < 300) {
+                    return true;
+                }
+                $this->lastURLError = $curlErr !== '' ? $curlErr : ('HTTP status ' . $httpStatus);
                 return false;
+            } else {
+                $ctx = stream_context_create([
+                    'http' => [
+                        'timeout' => CURL_TIMEOUT,
+                        'follow_location' => 0,
+                        'ignore_errors' => true,
+                        'header' => "User-Agent: Mozilla/5.0 (Windows NT 6.1) AppleWebKit/534.30 (KHTML, like Gecko) Chrome/12.0.742.122 Safari/534.30\r\n",
+                    ],
+                    'ssl' => [
+                        'verify_peer' => true,
+                        'verify_peer_name' => true,
+                    ],
+                ]);
+                $http_response_header = [];
+                $img = @file_get_contents($currentUrl, false, $ctx, 0, MAX_FILE_SIZE + 1);
+                $statusLine = $http_response_header[0] ?? '';
+                $httpStatus = 0;
+                if (preg_match('#HTTP/\S+\s+(\d{3})#i', $statusLine, $sm)) {
+                    $httpStatus = (int)$sm[1];
+                }
+                if ($httpStatus >= 300 && $httpStatus < 400) {
+                    $location = '';
+                    foreach ($http_response_header as $hdr) {
+                        if (stripos($hdr, 'Location:') === 0) {
+                            $location = trim(substr($hdr, 9));
+                        }
+                    }
+                    $nextUrl = $location !== '' ? self::puockResolveRedirectLocation($currentUrl, $location) : '';
+                    if ($nextUrl === '') {
+                        $this->lastURLError = 'Invalid redirect target.';
+                        return false;
+                    }
+                    $currentUrl = preg_replace('/ /', '%20', $nextUrl);
+                    continue;
+                }
+                if ($httpStatus == 404) {
+                    $this->set404();
+                }
+                if ($img === false || strlen($img) > MAX_FILE_SIZE || $httpStatus < 200 || $httpStatus >= 300) {
+                    $this->lastURLError = 'Failed to fetch remote image.';
+                    return false;
+                }
+                if (!file_put_contents($tempfile, $img)) {
+                    $this->error("Could not write temporary file.");
+                    return false;
+                }
+                return true;
             }
-            if (!file_put_contents($tempfile, $img)) {
-                $this->error("Could not write to $tempfile.");
-                return false;
-            }
-            return true;
         }
 
+        $this->lastURLError = 'Too many redirects.';
+        return false;
     }
 
     protected function serveImg($file)

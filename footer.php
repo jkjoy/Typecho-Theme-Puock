@@ -84,7 +84,7 @@ if ($this->options->friendlink): ?>
 <div id="gt-validate-box"></div>
     <script data-instant>
         var puock_metas = {
-            "home": "<?php $this->options->siteUrl(); ?>",
+            "home": <?php echo json_encode((string)$this->options->siteUrl, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
             "use_post_menu": <?php echo $this->options->use_post_menu === '0' ? 'true' : 'false'; ?>,
             "is_single": <?php echo $this->is('post') ? 'true' : 'false'; ?>,
             "is_pjax": true,
@@ -95,12 +95,13 @@ if ($this->options->friendlink): ?>
             "off_code_highlighting": <?php echo $this->options->off_code_highlighting === '1' ? 'true' : 'false'; ?>
         };
     </script>
-    <script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/libs.min.js'); ?>?ver=<?php echo get_theme_version(); ?>" id="puock-libs-js"></script>
-    <script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/layer/layer.js'); ?>?ver=<?php echo get_theme_version(); ?>" id="puock-layer-js"></script>
-	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/spark-md5.min.js'); ?>?ver=<?php echo get_theme_version(); ?>" id="puock-spark-md5-js"></script>
-	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/html2canvas.min.js'); ?>?ver=<?php echo get_theme_version(); ?>" id="puock-html2canvas-js"></script>
-	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/qrcode.min.js'); ?>?t=<?php echo get_theme_version(); ?>" id="puock-qrcode-js"></script>
-	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/puock.js'); ?>?t=<?php echo get_theme_version(); ?>" id="puock-js"></script>
+    <?php $pkVerFooter = htmlspecialchars((string)get_theme_version(), ENT_QUOTES, 'UTF-8'); ?>
+    <script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/libs.min.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-libs-js"></script>
+    <script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/layer/layer.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-layer-js"></script>
+	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/spark-md5.min.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-spark-md5-js"></script>
+	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/html2canvas.min.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-html2canvas-js"></script>
+	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/qrcode.min.js'); ?>?t=<?php echo $pkVerFooter; ?>" id="puock-qrcode-js"></script>
+	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/puock.js'); ?>?t=<?php echo $pkVerFooter; ?>" id="puock-js"></script>
 	    <?php
 	    $pkNoticeRaw = \Typecho\Cookie::get('__typecho_notice');
 	    $pkNoticeType = \Typecho\Cookie::get('__typecho_notice_type') ?: 'notice';
