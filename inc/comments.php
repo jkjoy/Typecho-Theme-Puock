@@ -602,10 +602,11 @@ function commentApprove($widget, $email = NULL)
             $commentNumSql = $db->fetchAll($db->select(array('COUNT(cid)'=>'commentNum'))
                 ->from('table.comments')
                 ->where('mail = ?', $email));
-            $commentNum = $commentNumSql[0]['commentNum'];    
-            //获取友情链接
-            $linkSql = $db->fetchAll($db->select()->from('table.links')
-                ->where('user = ?',$email));       
+            $commentNum = (int)($commentNumSql[0]['commentNum'] ?? 0);
+            //获取友情链接（兼容 Links / Puock 插件数据表及主题设置兜底）
+            $matchedFriendLink = function_exists('puock_find_friend_link_by_email')
+                ? puock_find_friend_link_by_email((string)$email)
+                : null;
             //等级判定
             if($commentNum==1){
                 $result['userLevel'] = '初见 LV.1';
@@ -633,10 +634,10 @@ function commentApprove($widget, $email = NULL)
                 }
                  $userDesc = '您在本站有'.$commentNum.'条留言！'; 
             }
-            if($linkSql){
+            if($matchedFriendLink){
                 $result['userLevel'] = '「博友」';
                 $result['bgColor'] = '#21b9bb';
-                $safeLinkDesc = htmlspecialchars((string)($linkSql[0]['description'] ?? ''), ENT_QUOTES, 'UTF-8');
+                $safeLinkDesc = htmlspecialchars((string)($matchedFriendLink['description'] ?? ''), ENT_QUOTES, 'UTF-8');
                 $userDesc = '🔗' . $safeLinkDesc . '&#10;✌️' . $userDesc;
             }
             

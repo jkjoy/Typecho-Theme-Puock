@@ -11,9 +11,16 @@ if ($this->options->friendlink): ?>
 </span> 
 </div>
 <div class="mt20 t-md index-links-box"> 
-<?php Puock_Plugin::output('
-<a class="badge links-item" href="{url}" target="_blank" title="{title}" rel="nofollow">{name}</a>
-',0,'home'); ?>
+<?php
+$pkHomeLinksHtml = puock_output_friend_links(
+    '<a class="badge links-item" href="{url}" target="_blank" title="{title}" rel="nofollow noopener">{name}</a>',
+    0,
+    'home',
+    32,
+    'HTML'
+);
+echo $pkHomeLinksHtml !== '' ? $pkHomeLinksHtml : '<span class="c-sub t-sm">暂无友情链接</span>';
+?>
 </div>
 </div>
 <?php endif;endif; ?>

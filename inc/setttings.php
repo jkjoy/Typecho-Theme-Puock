@@ -17,7 +17,7 @@ function themeConfig($form)
     $slide = new Typecho_Widget_Helper_Form_Element_Text('slide', NULL, NULL, _t('轮播图设置'), _t('填入文章的cid,多个cid以`|`符号隔开.如: 1|2|3. 填写文章的cid,不填写则不显示轮播图'));
     $form->addInput($slide);
     $listmodel = new Typecho_Widget_Helper_Form_Element_Radio('listmodel',
-    array('0'=> _t('卡片模式'), '1'=> _t('列表模式')),'0', _t('<span class="themeConfig"><h3>个性化设置</h3></span><div class="themeConfiginfo">根据需求设置,部分功能需要搭配插件使用</div>列表模式'));
+    array('0'=> _t('卡片模式'), '1'=> _t('列表模式')),'0', _t('<span class="themeConfig"><h3>个性化设置</h3></span><div class="themeConfiginfo">根据需求进行个性化展示设置</div>列表模式'));
     $form->addInput($listmodel);
     $uselogo = new Typecho_Widget_Helper_Form_Element_Radio('uselogo',
     array('0'=> _t('显示文字'), '1'=> _t('显示LOGO')),'1', _t('首页LOGO显示'));
@@ -30,8 +30,16 @@ function themeConfig($form)
     $form->addInput($cmsmodel);
     $friendlink = new Typecho_Widget_Helper_Form_Element_Radio('friendlink',
     array('0'=> _t('关闭'), '1'=> _t('开启')),
-    '0', _t('首页友情链接'), _t('选择"开启"在首页显示友情链接。默认关闭,开启前请先安装插件'));
+    '0', _t('首页友情链接'), _t('选择"开启"在首页底部显示友情链接（兼容通用 Links 插件、旧版 Puock 插件及下方兜底友链配置）'));
     $form->addInput($friendlink);
+    $friendlinks = new Typecho_Widget_Helper_Form_Element_Textarea(
+        'friendlinks',
+        NULL,
+        NULL,
+        _t('友情链接（无插件兜底配置）'),
+        _t('优先直读数据库 <code>links</code> 表（兼容通用 <code>Links</code> 与旧版 <code>Puock</code> 插件）；无表或无有效记录时使用此处配置。<br><b style=color:red>每行一条，格式：</b><b>名称|网址|图标|描述|邮箱|分类</b>（后四项可选，分类填 <code>home</code> 可指定首页显示）')
+    );
+    $form->addInput($friendlinks);
     $gonggao = new Typecho_Widget_Helper_Form_Element_Textarea('gonggao', NULL, NULL, _t('站点公告'), _t('<b style=color:red>使用格式: </b><b>标题|链接|图标</b><br>多条公告回车分隔.链接和图标可以为空.图标使用Font Awesome,如: fa-regular fa-bell'));
     $form->addInput($gonggao);
     $off_img_viewer = new Typecho_Widget_Helper_Form_Element_Radio('off_img_viewer',

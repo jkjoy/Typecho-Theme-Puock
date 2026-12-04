@@ -16,11 +16,9 @@
 
 3. 根据需要自定义主题设置。
 
-4. 主题部分功能需要安装插件`Puock`。已经集成友情链接插件.
-
-项目地址: 
-
-[Puock Plugin](https://github.com/jkjoy/typecho-plugin-puock)
+4. 主题已去除对专属插件的强依赖，开箱即用并保持平滑兼容：
+   - **友情链接**：优先直读数据库 `links` 表（同时兼容社区通用 `Links` 插件与旧版 [Puock Plugin](https://github.com/jkjoy/typecho-plugin-puock) 数据），未安装插件或无数据表时可直接在主题设置「友情链接（无插件兜底配置）」中按行填写。
+   - **瞬间页面（`page-moments.php`）**：若已启用旧版 `Puock` 插件则继续调用插件渲染；未启用时自动使用该独立页面的博主评论作为瞬间动态展示（登录博主可直接在前台快捷发布）。
 
 ## 鸣谢
 

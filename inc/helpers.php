@@ -493,3 +493,541 @@ function themeConfigHandle($settings, $isInit)
 
     puock_sync_go_route();
 }
+
+/**
+ * 检查指定插件是否已激活
+ */
+function puock_is_plugin_activated($pluginName)
+{
+    try {
+        $plugins = Helper::options()->plugins;
+        return is_array($plugins) && isset($plugins['activated'][$pluginName]);
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+/**
+ * 默认友链图标（内联 SVG，避免未安装插件时图片 404）
+ */
+function puock_default_link_avatar()
+{
+    return "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='32' fill='%23eef3f8'/%3E%3Cpath d='M27.5 36.5a7 7 0 0 1 0-9.9l5.1-5.1a7 7 0 0 1 9.9 9.9l-2.2 2.2' fill='none' stroke='%236c7a89' stroke-width='3.5' stroke-linecap='round'/%3E%3Cpath d='M36.5 27.5a7 7 0 0 1 0 9.9l-5.1 5.1a7 7 0 0 1-9.9-9.9l2.2-2.2' fill='none' stroke='%236c7a89' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E";
+}
+
+/**
+ * 根据邮箱生成头像地址（遵循主题 Gravatar 镜像配置）
+ */
+function puock_resolve_avatar_url($email, $size = 64, $default = 'mm')
+{
+    $size = max(16, (int)$size);
+    $cnavatar = '';
+    try {
+        $cnavatar = trim((string)Helper::options()->cnavatar);
+    } catch (Throwable $e) {
+        $cnavatar = '';
+    }
+    if ($cnavatar === '') {
+        $cnavatar = 'https://cravatar.cn/avatar/';
+    }
+    $hash = md5(strtolower(trim((string)$email)));
+    return rtrim($cnavatar, '/') . '/' . $hash . '?s=' . $size . '&d=' . rawurlencode((string)$default);
+}
+
+/**
+ * 校验友链或图片 URL 安全性
+ */
+function puock_sanitize_link_url($url, $allowRelative = false)
+{
+    $url = trim((string)$url);
+    if ($url === '') {
+        return '';
+    }
+    if (preg_match('/^(?:https?:)?\/\/[^\s<>"\']+$/i', $url)) {
+        return $url;
+    }
+    if ($allowRelative && str_starts_with($url, '/') && !str_starts_with($url, '//') && !preg_match('/[\s<>"\']/', $url)) {
+        return $url;
+    }
+    return '';
+}
+
+/**
+ * 解析主题设置中的兜底友情链接文本
+ * 支持格式：名称|网址|图标|描述|邮箱|分类（后四项均可选，兼容 名称|网址|描述 简写）
+ */
+function puock_parse_theme_friendlinks($rawText = null)
+{
+    if ($rawText === null) {
+        try {
+            $rawText = (string)(Helper::options()->friendlinks ?? '');
+        } catch (Throwable $e) {
+            $rawText = '';
+        }
+    }
+
+    $rawText = trim((string)$rawText);
+    if ($rawText === '') {
+        return [];
+    }
+
+    $lines = preg_split('/\r\n|\r|\n/', $rawText);
+    $result = [];
+    $idx = 1;
+
+    foreach ($lines as $line) {
+        $line = trim((string)$line);
+        if ($line === '' || str_starts_with($line, '#') || str_starts_with($line, '//')) {
+            continue;
+        }
+
+        $parts = array_map('trim', explode('|', $line));
+        if (count($parts) < 2) {
+            continue;
+        }
+
+        $name = $parts[0];
+        $url = puock_sanitize_link_url($parts[1], true);
+        if ($name === '' || $url === '') {
+            continue;
+        }
+
+        $p2 = $parts[2] ?? '';
+        $p3 = $parts[3] ?? '';
+        $email = $parts[4] ?? '';
+        $sort = $parts[5] ?? '';
+
+        $p2Url = puock_sanitize_link_url($p2, true);
+        $p3Url = puock_sanitize_link_url($p3, true);
+
+        if ($p2Url !== '') {
+            $image = $p2Url;
+            $description = $p3;
+        } elseif ($p2 !== '' && $p3Url !== '') {
+            // 兼容 名称|网址|描述|图标 顺序
+            $description = $p2;
+            $image = $p3Url;
+        } else {
+            // 兼容 名称|网址|描述 或 名称|网址||描述
+            $image = '';
+            $description = $p3 !== '' ? $p3 : $p2;
+        }
+
+        $result[] = [
+            'lid'         => $idx,
+            'name'        => $name,
+            'url'         => $url,
+            'sort'        => $sort,
+            'email'       => $email,
+            'image'       => $image,
+            'description' => $description,
+            'user'        => '',
+            'state'       => 1,
+            'order'       => $idx,
+        ];
+        $idx++;
+    }
+
+    return $result;
+}
+
+/**
+ * 读取全部启用的友情链接（优先直读数据库 table.links，无表或无有效记录时回退主题设置）
+ */
+function puock_load_all_friend_links($forceRefresh = false)
+{
+    static $cached = null;
+    if ($cached !== null && !$forceRefresh) {
+        return $cached;
+    }
+
+    $links = [];
+    try {
+        $db = Typecho_Db::get();
+        $rows = $db->fetchAll($db->select()->from('table.links'));
+        if (is_array($rows) && !empty($rows)) {
+            usort($rows, static function ($a, $b) {
+                $orderCmp = ((int)($a['order'] ?? 0)) <=> ((int)($b['order'] ?? 0));
+                if ($orderCmp !== 0) {
+                    return $orderCmp;
+                }
+                return ((int)($a['lid'] ?? 0)) <=> ((int)($b['lid'] ?? 0));
+            });
+
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                if (array_key_exists('state', $row) && (int)$row['state'] !== 1) {
+                    continue;
+                }
+                $name = trim((string)($row['name'] ?? ''));
+                $url = puock_sanitize_link_url((string)($row['url'] ?? ''), true);
+                if ($name === '' || $url === '') {
+                    continue;
+                }
+                $links[] = [
+                    'lid'         => (int)($row['lid'] ?? 0),
+                    'name'        => $name,
+                    'url'         => $url,
+                    'sort'        => trim((string)($row['sort'] ?? '')),
+                    'email'       => trim((string)($row['email'] ?? '')),
+                    'image'       => puock_sanitize_link_url((string)($row['image'] ?? ''), true),
+                    'description' => trim((string)($row['description'] ?? '')),
+                    'user'        => trim((string)($row['user'] ?? '')),
+                    'state'       => 1,
+                    'order'       => (int)($row['order'] ?? 0),
+                ];
+            }
+        }
+    } catch (Throwable $e) {
+        $links = [];
+    }
+
+    if (empty($links)) {
+        $links = puock_parse_theme_friendlinks();
+    }
+
+    $cached = $links;
+    return $cached;
+}
+
+/**
+ * 获取筛选后的友情链接列表
+ */
+function puock_get_friend_links($sort = null, $limit = 0, $size = 64)
+{
+    $all = puock_load_all_friend_links();
+    if (empty($all)) {
+        return [];
+    }
+
+    $sort = $sort !== null ? trim((string)$sort) : '';
+    if ($sort !== '' && strtoupper($sort) !== 'ALL') {
+        $filtered = array_values(array_filter($all, static function ($item) use ($sort) {
+            return strcasecmp((string)($item['sort'] ?? ''), $sort) === 0;
+        }));
+        // 兼容通用 Links 插件：若首页请求 sort=home 但没有任何友链使用 home 分类，则回退展示全部启用友链
+        if (!empty($filtered) || strtolower($sort) !== 'home') {
+            $all = $filtered;
+        }
+    }
+
+    $limit = (int)$limit;
+    if ($limit > 0) {
+        $all = array_slice($all, 0, $limit);
+    }
+
+    $size = max(16, (int)$size);
+    $defaultImg = puock_default_link_avatar();
+
+    foreach ($all as &$link) {
+        if ($link['image'] === '') {
+            if ($link['email'] !== '') {
+                $link['image'] = puock_resolve_avatar_url($link['email'], $size, 'mm');
+            } else {
+                $link['image'] = $defaultImg;
+            }
+        }
+    }
+    unset($link);
+
+    return $all;
+}
+
+/**
+ * 按模板输出友情链接（兼容原 Puock_Plugin::output / Links_Plugin::output 占位符）
+ */
+function puock_output_friend_links($pattern = '', $linksNum = 0, $sort = null, $size = 64, $mode = '')
+{
+    $links = puock_get_friend_links($sort, (int)$linksNum, (int)$size);
+    if (empty($links)) {
+        if ($mode === 'HTML') {
+            return '';
+        }
+        return '';
+    }
+
+    if (trim((string)$pattern) === '') {
+        $pattern = '<li><a href="{url}" title="{title}" target="_blank" rel="noopener">{name}</a></li>' . "\n";
+    }
+
+    $size = max(16, (int)$size);
+    $out = '';
+    foreach ($links as $link) {
+        $esc = static function ($v) {
+            return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+        };
+        $desc = $esc($link['description']);
+        $out .= str_replace(
+            ['{lid}', '{name}', '{url}', '{sort}', '{title}', '{description}', '{image}', '{user}', '{size}'],
+            [
+                (string)(int)$link['lid'],
+                $esc($link['name']),
+                $esc($link['url']),
+                $esc($link['sort']),
+                $desc !== '' ? $desc : $esc($link['name']),
+                $desc,
+                $esc($link['image']),
+                $esc($link['user']),
+                (string)$size,
+            ],
+            $pattern
+        );
+    }
+
+    if ($mode === 'HTML') {
+        return $out;
+    }
+
+    echo $out;
+    return $out;
+}
+
+/**
+ * 按评论邮箱匹配友链记录（兼容 table.links 的 email/user 字段及主题设置兜底）
+ */
+function puock_find_friend_link_by_email($email)
+{
+    $needle = strtolower(trim((string)$email));
+    if ($needle === '') {
+        return null;
+    }
+
+    foreach (puock_load_all_friend_links() as $link) {
+        $linkEmail = strtolower(trim((string)($link['email'] ?? '')));
+        $linkUser = strtolower(trim((string)($link['user'] ?? '')));
+        if ($linkEmail === $needle || $linkUser === $needle) {
+            return $link;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * 拆分瞬间内容中的正文与图片（兼容 Markdown 图片与 HTML img 标签）
+ */
+function puock_moment_split_text_and_images($rawContent)
+{
+    $content = preg_replace('/^\s*<!--markdown-->\s*/i', '', (string)$rawContent);
+    $text = (string)$content;
+    $images = [];
+
+    if (preg_match_all('/!\[[^\]]*\]\((\S+?)(?:\s+"[^"]*")?\)/', $text, $mMd)) {
+        foreach ($mMd[1] as $url) {
+            $images[] = (string)$url;
+        }
+        $text = preg_replace('/!\[[^\]]*\]\((\S+?)(?:\s+"[^"]*")?\)/', '', $text);
+    }
+
+    if (preg_match_all('/<img\b[^>]*\bsrc\s*=\s*(["\'])(.*?)\1[^>]*>/i', $text, $mHtml)) {
+        foreach ($mHtml[2] as $url) {
+            $images[] = html_entity_decode((string)$url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+        $text = preg_replace('/<img\b[^>]*>/i', '', $text);
+    }
+
+    $safeImages = [];
+    foreach (array_unique(array_map('trim', $images)) as $url) {
+        $cleanUrl = puock_sanitize_link_url($url, true);
+        if ($cleanUrl !== '') {
+            $safeImages[] = $cleanUrl;
+        }
+    }
+
+    return [
+        'text'   => trim((string)$text),
+        'images' => $safeImages,
+    ];
+}
+
+/**
+ * 将瞬间文本转换为安全 HTML
+ */
+function puock_moment_content_to_html($text)
+{
+    $text = trim((string)$text);
+    if ($text === '') {
+        return '';
+    }
+
+    if (class_exists('\Utils\Markdown')) {
+        $html = \Utils\Markdown::convert($text);
+        $html = Typecho_Common::removeXSS($html);
+    } elseif (class_exists('Markdown') && method_exists('Markdown', 'convert')) {
+        $html = Markdown::convert($text);
+        $html = Typecho_Common::removeXSS($html);
+    } else {
+        $html = '<p>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) . '</p>';
+    }
+
+    if (function_exists('parse_smiley_shortcode')) {
+        $html = parse_smiley_shortcode($html);
+    }
+    if (function_exists('puock_rewrite_external_links_to_go')) {
+        $html = puock_rewrite_external_links_to_go($html);
+    }
+
+    return $html;
+}
+
+/**
+ * 读取指定独立页面下的博主评论作为瞬间列表
+ */
+function puock_fetch_comment_moments($cid, $limit = 5, $page = 1)
+{
+    $cid = (int)$cid;
+    $limit = max(1, (int)$limit);
+    $page = max(1, (int)$page);
+    if ($cid <= 0) {
+        return ['total' => 0, 'items' => []];
+    }
+
+    try {
+        $db = Typecho_Db::get();
+
+        $countRow = $db->fetchObject(
+            $db->select(['COUNT(coid)' => 'num'])
+                ->from('table.comments')
+                ->where('cid = ?', $cid)
+                ->where('status = ?', 'approved')
+                ->where('type = ?', 'comment')
+                ->where('parent = ?', 0)
+                ->where('authorId > ?', 0)
+        );
+        $total = $countRow ? (int)$countRow->num : 0;
+        if ($total <= 0) {
+            return ['total' => 0, 'items' => []];
+        }
+
+        $rows = $db->fetchAll(
+            $db->select()
+                ->from('table.comments')
+                ->where('cid = ?', $cid)
+                ->where('status = ?', 'approved')
+                ->where('type = ?', 'comment')
+                ->where('parent = ?', 0)
+                ->where('authorId > ?', 0)
+                ->order('created', Typecho_Db::SORT_DESC)
+                ->order('coid', Typecho_Db::SORT_DESC)
+                ->limit($limit)
+                ->offset(($page - 1) * $limit)
+        );
+
+        if (empty($rows)) {
+            return ['total' => $total, 'items' => []];
+        }
+
+        $authorIds = [];
+        foreach ($rows as $r) {
+            if (!empty($r['authorId'])) {
+                $authorIds[] = (int)$r['authorId'];
+            }
+        }
+        $authorIds = array_values(array_unique($authorIds));
+
+        $userMap = [];
+        if (!empty($authorIds)) {
+            $users = $db->fetchAll(
+                $db->select('uid', 'name', 'screenName', 'mail')
+                    ->from('table.users')
+                    ->where('uid IN ?', $authorIds)
+            );
+            foreach ($users as $u) {
+                $uid = (int)($u['uid'] ?? 0);
+                $userMap[$uid] = [
+                    'name' => trim((string)($u['screenName'] ?? '')) !== ''
+                        ? trim((string)$u['screenName'])
+                        : trim((string)($u['name'] ?? '')),
+                    'mail' => trim((string)($u['mail'] ?? '')),
+                ];
+            }
+        }
+
+        $items = [];
+        foreach ($rows as $r) {
+            $uid = (int)($r['authorId'] ?? 0);
+            $authorName = $userMap[$uid]['name'] ?? trim((string)($r['author'] ?? ''));
+            $mail = $userMap[$uid]['mail'] ?? trim((string)($r['mail'] ?? ''));
+            $items[] = [
+                'id'            => (int)($r['coid'] ?? 0),
+                'content'       => (string)($r['text'] ?? ''),
+                'created'       => (int)($r['created'] ?? 0),
+                'creatorName'   => $authorName !== '' ? $authorName : '博主',
+                'creatorAvatar' => puock_resolve_avatar_url($mail, 80, 'identicon'),
+            ];
+        }
+
+        return ['total' => $total, 'items' => $items];
+    } catch (Throwable $e) {
+        return ['total' => 0, 'items' => []];
+    }
+}
+
+/**
+ * 渲染原生评论模式的瞬间 HTML 列表
+ */
+function puock_render_comment_moments_html(array $items)
+{
+    if (empty($items)) {
+        return '<div class="p-block text-center c-sub t-sm">暂无瞬间动态</div>';
+    }
+
+    $loadSvg = '';
+    try {
+        $loadSvg = htmlspecialchars((string)Helper::options()->themeUrl . '/assets/img/load.svg', ENT_QUOTES, 'UTF-8');
+    } catch (Throwable $e) {
+        $loadSvg = '';
+    }
+
+    $out = '';
+    foreach ($items as $moment) {
+        $id = (int)($moment['id'] ?? 0);
+        $created = (int)($moment['created'] ?? 0);
+        $display = $created > 0 ? date('Y-m-d H:i', $created) : '';
+        $creatorName = htmlspecialchars((string)($moment['creatorName'] ?? '博主'), ENT_QUOTES, 'UTF-8');
+        $creatorAvatar = htmlspecialchars((string)($moment['creatorAvatar'] ?? ''), ENT_QUOTES, 'UTF-8');
+        $avatarSrc = $loadSvg !== '' ? $loadSvg : $creatorAvatar;
+
+        $split = puock_moment_split_text_and_images((string)($moment['content'] ?? ''));
+        $textHtml = puock_moment_content_to_html($split['text']);
+
+        $mediaHtml = '';
+        if (!empty($split['images'])) {
+            foreach ($split['images'] as $imgUrl) {
+                $safeImg = htmlspecialchars((string)$imgUrl, ENT_QUOTES, 'UTF-8');
+                $imgPlaceholder = $loadSvg !== '' ? $loadSvg : $safeImg;
+                $mediaHtml .= '<a href="' . $safeImg . '" target="_blank" rel="nofollow noopener">'
+                    . '<img src="' . $imgPlaceholder . '" class="lazy" data-src="' . $safeImg . '" alt="" />'
+                    . '</a>';
+            }
+        }
+
+        $out .= '<div class="mb20 puock-text moments-item" id="moment-' . $id . '">'
+            . '<div class="row">'
+            . '<div class="col-12 col-md-1">'
+            . '<span class="meta ta3">'
+            . '<div class="avatar mb10">'
+            . '<img src="' . $avatarSrc . '" class="lazy md-avatar mt-1" data-src="' . $creatorAvatar . '" alt="' . $creatorName . '" title="' . $creatorName . '">'
+            . '</div>'
+            . '<div class="t-line-1 info fs12">' . $creatorName . '</div>'
+            . '</span>'
+            . '</div>'
+            . '<div class="col-12 col-md-11">'
+            . '<div class="p-block moment-content-box"><span class="al"></span>'
+            . '<div class="mt10 moment-content entry-content show-link-icon">'
+            . $textHtml
+            . ($mediaHtml !== '' ? '<div class="resimg">' . $mediaHtml . '</div>' : '')
+            . '</div>'
+            . '<div class="mt10 moment-footer p-flex-s-right"><span class="t-sm c-sub">'
+            . '<span class="mr-2"><i class="fa-regular fa-clock mr-1"></i>' . htmlspecialchars($display, ENT_QUOTES, 'UTF-8') . '</span>'
+            . '</span></div>'
+            . '</div>'
+            . '</div>'
+            . '</div>'
+            . '</div>' . "\n";
+    }
+
+    return $out;
+}

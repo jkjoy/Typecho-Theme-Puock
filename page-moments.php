@@ -25,28 +25,72 @@ $this->need('header.php');
             if (isset($this->request->page)) {
                 $page = max(1, (int)$this->request->page);
             }
+
+            $usePuockMoments = function_exists('puock_is_plugin_activated')
+                && puock_is_plugin_activated('Puock')
+                && class_exists('Puock_Plugin')
+                && method_exists('Puock_Plugin', 'momentsOutputPuock');
+            $total = 0;
             ?>
+            <?php if (!$usePuockMoments && $this->user->hasLogin() && $this->user->pass('contributor', true)): ?>
+                <?php if ($this->allow('comment')): ?>
+                <div class="p-block mt20 mb20" id="<?php $this->respondId(); ?>">
+                    <form method="post" action="<?php $this->commentUrl(); ?>" id="moment-publish-form" data-no-instant role="form">
+                        <div class="form-group">
+                            <textarea rows="3" name="text" id="moment-text" class="form-control form-control-sm t-sm" placeholder="记录此刻的想法...（支持 Markdown 与图片语法 ![描述](图片地址)）" required></textarea>
+                        </div>
+                        <div class="p-flex-sbc mt10">
+                            <span class="t-sm c-sub">
+                                <i class="fa-regular fa-pen-to-square mr-1"></i>以 <?php $this->user->screenName(); ?> 身份发布瞬间
+                            </span>
+                            <div>
+                                <?php Typecho_Widget::widget('Widget_Security')->to($security); ?>
+                                <input type="hidden" name="_" value="<?php echo htmlspecialchars($security->getToken($this->request->getRequestUrl()), ENT_QUOTES, 'UTF-8'); ?>">
+                                <button type="submit" class="btn btn-primary btn-ssm">
+                                    <i class="fa-regular fa-paper-plane"></i>&nbsp;发布瞬间
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+                <?php else: ?>
+                <div class="p-block mt20 mb20 c-sub t-sm">
+                    <i class="fa fa-circle-info mr-1"></i>当前页面已关闭评论，如需在前台直接发布瞬间，请在后台编辑本独立页面时开启「允许评论」。
+                </div>
+                <?php endif; ?>
+            <?php endif; ?>
             <div class="mt20">
-                <?php Puock_Plugin::momentsOutputPuock($limit, $page, $visibility, $render); ?>
+                <?php
+                if ($usePuockMoments) {
+                    Puock_Plugin::momentsOutputPuock($limit, $page, $visibility, $render);
+                    try {
+                        $db = Typecho_Db::get();
+                        $prefix = $db->getPrefix();
+                        $visibilityFilter = strtoupper(trim($visibility));
+                        $countSql = $db->select(array('COUNT(*)' => 'num'))
+                            ->from($prefix . 'moments')
+                            ->where('rowStatus = ?', 'NORMAL');
+
+                        if ($visibilityFilter !== 'ALL') {
+                            $visibilityFilter = in_array($visibilityFilter, array('PUBLIC', 'PRIVATE'), true) ? $visibilityFilter : 'PUBLIC';
+                            $countSql->where('visibility = ?', $visibilityFilter);
+                        }
+
+                        $countRow = $db->fetchObject($countSql);
+                        $total = $countRow ? (int)$countRow->num : 0;
+                    } catch (Throwable $e) {
+                        $total = 0;
+                    }
+                } else {
+                    $momentData = puock_fetch_comment_moments((int)$this->cid, $limit, $page);
+                    $total = (int)($momentData['total'] ?? 0);
+                    echo puock_render_comment_moments_html($momentData['items'] ?? []);
+                }
+                ?>
             </div>
             <?php
-            $options = Typecho_Widget::widget('Widget_Options');
-            if ($limit > 0 && isset($options->plugins['activated']['Puock'])) {
-                $db = Typecho_Db::get();
-                $prefix = $db->getPrefix();
-                $visibilityFilter = strtoupper(trim($visibility));
-                $countSql = $db->select(array('COUNT(*)' => 'num'))
-                    ->from($prefix . 'moments')
-                    ->where('rowStatus = ?', 'NORMAL');
-
-                if ($visibilityFilter !== 'ALL') {
-                    $visibilityFilter = in_array($visibilityFilter, array('PUBLIC', 'PRIVATE'), true) ? $visibilityFilter : 'PUBLIC';
-                    $countSql->where('visibility = ?', $visibilityFilter);
-                }
-
-                $countRow = $db->fetchObject($countSql);
-                $total = $countRow ? (int)$countRow->num : 0;
-                $totalPages = $total > 0 ? (int)ceil($total / $limit) : 0;
+            if ($limit > 0 && $total > 0) {
+                $totalPages = (int)ceil($total / $limit);
 
                 if ($totalPages > 1) {
                     $baseUrl = preg_replace('/\\?.*/', '', $this->permalink);
