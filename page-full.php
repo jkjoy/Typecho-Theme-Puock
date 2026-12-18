@@ -17,8 +17,13 @@ if (!defined('__TYPECHO_ROOT_DIR__')) exit; ?>
 <div id="page">
 <div class="row row-cols-1">
 <div id="posts" class="col-12">
-<div class="puock-text no-style">
-<p><?php $this->content(); ?></p>
+<div class="puock-text entry-content show-link-icon no-style">
+<?php
+ob_start();
+$this->content();
+$content = ob_get_clean();
+echo parse_shortcodes($content, $this);
+?>
 </div>
 </div>
 </div>

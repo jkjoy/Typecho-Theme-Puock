@@ -87,6 +87,7 @@ class Puock {
         this.eventCommentPageChangeEvent()
         this.eventCommentPreSubmit()
         this.eventSendPostLike()
+        this.eventLoadMore()
         this.eventPostMainBoxResize()
         this.swiperOnceEvent()
         this.initModalToggle()
@@ -943,6 +944,7 @@ class Puock {
         this.initCodeHighlight();
         this.pageLinkBlankOpenInit()
         this.initGithubCard();
+        this.initDPlayer();
         this.keyUpHandle();
         this.swiperInit();
         this.rippleInit();
@@ -1634,6 +1636,93 @@ class Puock {
     })
 }
 
+    eventLoadMore() {
+        $(document).off("click", "#load-more-btn");
+        $(document).on("click", "#load-more-btn", (e) => {
+            const btn = $(this.ct(e));
+            if (btn.prop("disabled")) return;
+            const paged = parseInt(btn.attr("data-paged") || "1", 10) || 1;
+            const url = btn.attr("data-url") || this.data.params.home || window.location.href;
+            const postsContainer = $("#posts > div:first");
+            if (!postsContainer.length) return;
+
+            btn.prop("disabled", true).html('<i class="fa fa-spinner fa-spin"></i> 加载中...');
+
+            $.post(url, {pk_action: 'load_more_posts', paged: paged}, (res) => {
+                if (res && res.code === 0 && res.data) {
+                    const doc = this.parseHtmlFragment(res.data.html || '');
+                    const newNodes = Array.from(doc.body.children || []);
+                    if (newNodes.length > 0) {
+                        const containerEl = postsContainer[0];
+                        const added = [];
+                        newNodes.forEach((node) => {
+                            const imported = document.importNode(node, true);
+                            imported.style.display = 'none';
+                            containerEl.appendChild(imported);
+                            added.push(imported);
+                        });
+                        const $added = $(added);
+                        $added.fadeIn(220);
+                        this.lazyLoadInit($added);
+                        this.tooltipInit($added.find('[data-bs-toggle="tooltip"]'));
+                        this.rippleInit();
+                    }
+
+                    btn.attr("data-paged", String(res.data.paged || (paged + 1)));
+                    if (!res.data.has_more) {
+                        btn.closest(".text-center").remove();
+                    } else {
+                        btn.prop("disabled", false).html('<i class="fa fa-plus"></i> 加载更多');
+                    }
+                } else {
+                    this.toast((res && res.msg) ? res.msg : '加载失败', TYPE_DANGER);
+                    btn.prop("disabled", false).html('<i class="fa fa-plus"></i> 加载更多');
+                }
+            }, 'json').fail(() => {
+                this.toast('加载异常', TYPE_DANGER);
+                btn.prop("disabled", false).html('<i class="fa fa-plus"></i> 加载更多');
+            });
+        });
+    }
+
+    initDPlayer() {
+        $("[data-dplayer='init']").each((_, el) => {
+            if (!el || el.dataset.dpInited === "1") return;
+            const url = (el.getAttribute("data-url") || "").trim();
+            if (!url) return;
+            el.dataset.dpInited = "1";
+            const autoplay = el.getAttribute("data-autoplay") === "true";
+            const type = (el.getAttribute("data-type") || "auto").trim() || "auto";
+            const pic = (el.getAttribute("data-pic") || "").trim();
+
+            if (typeof window.DPlayer === "function") {
+                try {
+                    const videoCfg = { url: url, type: type };
+                    if (pic) videoCfg.pic = pic;
+                    new window.DPlayer({
+                        container: el,
+                        autoplay: autoplay,
+                        video: videoCfg
+                    });
+                    return;
+                } catch (err) {
+                    console.error("DPlayer init failed:", err);
+                }
+            }
+
+            // 回退至浏览器原生 HTML5 视频播放器
+            const video = document.createElement("video");
+            video.controls = true;
+            video.playsInline = true;
+            video.src = url;
+            video.style.maxWidth = "100%";
+            if (autoplay) video.autoplay = true;
+            if (pic) video.poster = pic;
+            el.innerHTML = "";
+            el.appendChild(video);
+        });
+    }
+
     eventSmiley() {
         $(document).off('click', '.smiley-img');
         $(document).on('click', '.smiley-img', (e) => {
@@ -1859,21 +1948,47 @@ class Puock {
     swiperInit() {
         $("[data-swiper='init']").each((_, _el) => {
             const el = $(_el);
+            if (el.data("swiperInited")) return;
             const swiperClass = el.attr("data-swiper-class");
+            if (!swiperClass) return;
             const elArgs = el.attr("data-swiper-args");
-            let args = {}
+            let args = {};
             if (elArgs) {
-                args = JSON.parse(elArgs)
+                try {
+                    args = JSON.parse(elArgs);
+                } catch (e) {
+                    args = {};
+                }
             }
+            el.data("swiperInited", true);
             new Swiper('.' + swiperClass, args);
         });
     }
 
     swiperOnceEvent() {
         $(document).on("click", ".swiper-slide a", (e) => {
+            const a = e.currentTarget;
+            if (!a) return;
+            const rawHref = (a.getAttribute("href") || "").trim();
+            const target = (a.getAttribute("target") || "").trim().toLowerCase();
+            if (!rawHref || rawHref === "#" || /^javascript:/i.test(rawHref)) {
+                e.preventDefault();
+                return;
+            }
+            if (target === "_blank") {
+                return;
+            }
+            try {
+                const parsed = new URL(a.href, window.location.href);
+                if (parsed.origin !== window.location.origin) {
+                    return;
+                }
+            } catch (err) {
+                return;
+            }
             if (this.data.params.is_pjax) {
                 e.preventDefault();
-                this.goUrl(e.currentTarget.href)
+                this.goUrl(a.href);
             }
         });
     }

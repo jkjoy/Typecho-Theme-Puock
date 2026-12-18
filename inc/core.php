@@ -59,13 +59,127 @@ function get_post_like($archive) {
 /**
  * 随机封面
  */
+/**
+ * 安全获取文章自定义字段对象（Typecho Widget 的 $item->fields 为魔术属性，不可用 isset / ?? 判断）
+ */
+function puock_get_item_fields($item)
+{
+    if (is_array($item)) {
+        if (!empty($item['hidden'])) {
+            return null;
+        }
+        $f = $item['puock_fields'] ?? ($item['fields'] ?? null);
+        if (is_array($f)) {
+            return (object)$f;
+        }
+        return is_object($f) ? $f : null;
+    }
+    if (!is_object($item)) {
+        return null;
+    }
+    if (!empty($item->hidden)) {
+        return null;
+    }
+    try {
+        $f = $item->fields;
+        if (is_object($f)) {
+            return $f;
+        }
+        if (is_array($f)) {
+            return (object)$f;
+        }
+    } catch (Throwable $e) {
+    }
+    return null;
+}
+
+/**
+ * 从文章对象或原始行构建公开安全的 HTML（先剥离隐藏短代码再转换 Markdown，
+ * 确保引用式图片 ![alt][1] 可识别、代码示例内 <img> 不误提取、且图片严格按文档先后顺序提取，同时绝不泄露已解锁隐藏内容）
+ */
+function puock_build_public_html_for_cover($item, bool $requireFullText = false): string
+{
+    $raw = '';
+    $isMarkdown = false;
+    $widgetObj = null;
+
+    if (is_array($item)) {
+        if (!empty($item['hidden'])) {
+            return '';
+        }
+        if (function_exists('puock_is_post_row_password_hidden') && puock_is_post_row_password_hidden($item)) {
+            return '';
+        }
+        $raw = (string)($item['text'] ?? '');
+        if (0 === strpos($raw, '<!--markdown-->')) {
+            $isMarkdown = true;
+            $raw = substr($raw, 15);
+        } elseif (!empty($item['isMarkdown'])) {
+            $isMarkdown = true;
+        }
+    } elseif (is_object($item)) {
+        if (!empty($item->hidden)) {
+            return '';
+        }
+        $widgetObj = $item;
+        $raw = (string)($item->text ?? '');
+        if (0 === strpos($raw, '<!--markdown-->')) {
+            $isMarkdown = true;
+            $raw = substr($raw, 15);
+        } else {
+            $isMarkdown = !empty($item->isMarkdown);
+        }
+    } else {
+        $raw = (string)$item;
+        if (0 === strpos($raw, '<!--markdown-->')) {
+            $isMarkdown = true;
+            $raw = substr($raw, 15);
+        }
+    }
+
+    if ($raw === '') {
+        return '';
+    }
+
+    if (function_exists('puock_strip_hidden_shortcodes')) {
+        $clean = puock_strip_hidden_shortcodes($raw);
+    } else {
+        $clean = (string)preg_replace('/\[(reply|login|login_email|password)\b[^\]]*\][\s\S]*?\[\/\1\]/i', '', $raw);
+    }
+
+    // 仅提取封面时，若公开正文既不含 Markdown 图片语法 `![` 也不含 `<img`，跳过 Markdown 转换节省开销
+    if (!$requireFullText && strpos($clean, '![') === false && stripos($clean, '<img') === false) {
+        return '';
+    }
+
+    if ($isMarkdown) {
+        if (is_object($widgetObj) && method_exists($widgetObj, 'markdown')) {
+            return (string)$widgetObj->markdown($clean);
+        }
+        if (class_exists('\\Utils\\Markdown')) {
+            return (string)\Utils\Markdown::convert($clean);
+        }
+    } elseif (is_object($widgetObj) && method_exists($widgetObj, 'autoP')) {
+        return (string)$widgetObj->autoP($clean);
+    }
+
+    return $clean;
+}
+
 function getPostCover($content, $cid, $fields = null) {
     // 优先使用自定义封面字段
     if ($fields && !empty($fields->cover)) {
         return $fields->cover;
     }
-    // 从内容中提取第一张图片（兼容 src / data-src 等，兼容带 query / 不带后缀）
+    // 从内容中提取第一张图片前，先剥离回复/登录/邮箱/密码可见短代码与代码块，避免隐藏图或代码示例中的 <img> 误作为封面
     $content = (string)$content;
+    if (function_exists('puock_strip_hidden_shortcodes')) {
+        $content = puock_strip_hidden_shortcodes($content);
+    } else {
+        $content = (string)preg_replace('/\[(reply|login|login_email|password)\b[^\]]*\][\s\S]*?\[\/\1\]/i', '', $content);
+    }
+    $content = (string)preg_replace('/<pre\b[^>]*>[\s\S]*?<\/pre>/i', '', $content);
+    $content = (string)preg_replace('/<code\b[^>]*>[\s\S]*?<\/code>/i', '', $content);
 
     // HTML <img ...>
     if (preg_match('/<img\\b[^>]*>/i', $content, $mTag)) {

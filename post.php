@@ -1,10 +1,24 @@
 <?php if (!defined('__TYPECHO_ROOT_DIR__')) exit; 
 $this->need('header.php'); 
-// 计算字数使用纯文本，不影响实际渲染内容（剥离回复可见内容以免摘要/海报属性泄露）
-	$rawForExcerpt = function_exists('puock_strip_reply_shortcode')
-	    ? puock_strip_reply_shortcode((string)$this->content)
-	    : preg_replace('/\[reply\][\s\S]*?\[\/reply\]/i', '', (string)$this->content);
-	$plainContent = strip_tags($rawForExcerpt);
+// 计算字数与分享海报摘要/封面均从原始正文剥离隐藏短代码后生成，
+// 避免已登录/已解锁用户的 $this->content 把隐藏正文或隐藏图片带入公开分享海报
+	$pkPublicHtml = '';
+	if (empty($this->hidden)) {
+	    $pkPublicRaw = (string)($this->text ?? '');
+	    if (function_exists('puock_strip_hidden_shortcodes')) {
+	        $pkPublicRaw = puock_strip_hidden_shortcodes($pkPublicRaw);
+	    } else {
+	        $pkPublicRaw = (string)preg_replace('/\[(reply|login|login_email|password)\b[^\]]*\][\s\S]*?\[\/\1\]/i', '', $pkPublicRaw);
+	    }
+	    if (!empty($this->isMarkdown) && method_exists($this, 'markdown')) {
+	        $pkPublicHtml = (string)$this->markdown($pkPublicRaw);
+	    } elseif (method_exists($this, 'autoP')) {
+	        $pkPublicHtml = (string)$this->autoP($pkPublicRaw);
+	    } else {
+	        $pkPublicHtml = $pkPublicRaw;
+	    }
+	}
+	$plainContent = strip_tags($pkPublicHtml);
 	$wordCount = mb_strlen($plainContent, 'UTF-8');
 			$pkPosterExcerptSource = trim((string)preg_replace('/\\s+/u', ' ', $plainContent));
 			$pkPosterExcerpt = $pkPosterExcerptSource;
@@ -80,7 +94,8 @@ if($days > 180){
 	ob_start();
 	$this->content();
 	$content = ob_get_clean();
-		$pkPosterCover = trim((string)getPostCover($content, $this->cid, $this->fields ?? null));
+		$pkPostFields = function_exists('puock_get_item_fields') ? puock_get_item_fields($this) : null;
+		$pkPosterCover = trim((string)getPostCover($pkPublicHtml, $this->cid, $pkPostFields));
 		ob_start();
 		$this->title();
 		$pkPosterTitle = trim(ob_get_clean());
@@ -213,7 +228,14 @@ if($days > 180){
         <div class="row puock-text post-relevant"> 
             <?php while ($relatedPosts->next()): ?> 
             <a href="<?php $relatedPosts->permalink(); ?>" class="col-6 col-md-3 post-relevant-item ww"> 
-                <div style="background:url('<?php echo htmlspecialchars(getPostThumb($relatedPosts->content, $relatedPosts->cid, $relatedPosts->fields ?? null, 600, 400, 1, 85), ENT_QUOTES); ?>')">
+                <?php $pkRelFields = function_exists('puock_get_item_fields') ? puock_get_item_fields($relatedPosts) : null; ?>
+                <?php
+                $pkRelHasCover = is_object($pkRelFields) && !empty($pkRelFields->cover);
+                $pkRelCoverHtml = (!empty($relatedPosts->hidden) || $pkRelHasCover)
+                    ? ''
+                    : (function_exists('puock_build_public_html_for_cover') ? puock_build_public_html_for_cover($relatedPosts, false) : (string)($relatedPosts->text ?? ''));
+                ?>
+                <div style="background:url('<?php echo htmlspecialchars(getPostThumb($pkRelCoverHtml, $relatedPosts->cid, $pkRelFields, 600, 400, 1, 85), ENT_QUOTES); ?>')">
                     <div class="title"> <?php $relatedPosts->title(); ?></div>
                 </div>
             </a> 

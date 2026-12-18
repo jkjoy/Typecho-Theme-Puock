@@ -119,10 +119,22 @@ var PuockEditor = {
             var fieldDiv = $('<div class="puock-editor-modal-field"></div>');
             var label = $('<label class="puock-editor-modal-label"></label>').text(field.label || '');
             var inputType = field.type || 'text';
-            var input = $('<input class="puock-editor-modal-input" />')
-                .attr('type', inputType)
-                .attr('placeholder', field.placeholder || '')
-                .val(field.defaultValue || '');
+            var input;
+            if (inputType === 'select' && Array.isArray(field.options)) {
+                input = $('<select class="puock-editor-modal-input"></select>');
+                field.options.forEach(function(opt) {
+                    var optEl = $('<option></option>').attr('value', opt.value).text(opt.label);
+                    if (String(opt.value) === String(field.defaultValue || '')) {
+                        optEl.prop('selected', true);
+                    }
+                    input.append(optEl);
+                });
+            } else {
+                input = $('<input class="puock-editor-modal-input" />')
+                    .attr('type', inputType)
+                    .attr('placeholder', field.placeholder || '')
+                    .val(field.defaultValue || '');
+            }
             input.attr('data-field-name', field.name);
             if (field.min !== undefined) input.attr('min', field.min);
             if (field.max !== undefined) input.attr('max', field.max);
@@ -167,10 +179,10 @@ var PuockEditor = {
         btnConfirm.on('click', function() {
             var values = {};
             var valid = true;
-            body.find('input').each(function() {
+            body.find('input, select').each(function() {
                 var input = $(this);
                 var name = input.attr('data-field-name');
-                var value = input.val().trim();
+                var value = String(input.val() || '').trim();
                 if (input.attr('required') && !value) {
                     input.css('border-color', '#ff4444');
                     valid = false;
@@ -260,6 +272,11 @@ $(document).ready(function() {
     PuockEditor.initCollapseButton();
     PuockEditor.initDownloadButton();
     PuockEditor.initReplyButton();
+    PuockEditor.initLoginButton();
+    PuockEditor.initPasswordButton();
+    PuockEditor.initColorBtnButton();
+    PuockEditor.initMusicButton();
+    PuockEditor.initVideoButton();
 });
 
 // 初始化文章引用按钮
@@ -472,6 +489,195 @@ PuockEditor.initReplyButton = function() {
         });
     });
 };
+
+// 初始化登录可见 / 邮箱验证可见按钮
+PuockEditor.initLoginButton = function() {
+    $('#wmd-button-row').append('<li class="wmd-button" id="wmd-login-button" title="插入登录可见"><span style="font-size:12px;font-weight:600;line-height:20px;">登</span></li>');
+
+    $('#wmd-login-button').on('click', function() {
+        var selected = PuockEditor.getSelectedText();
+        PuockEditor.showModal({
+            title: '插入登录可见内容',
+            fields: [
+                {
+                    name: 'mode',
+                    label: '可见条件',
+                    type: 'select',
+                    defaultValue: 'login',
+                    options: [
+                        {value: 'login', label: '登录即可查看 [login]'},
+                        {value: 'login_email', label: '登录且验证邮箱可见 [login_email]'}
+                    ]
+                },
+                {
+                    name: 'content',
+                    label: '隐藏内容',
+                    placeholder: '请输入隐藏内容',
+                    defaultValue: selected || '',
+                    required: true
+                }
+            ],
+            onConfirm: function(values) {
+                var tag = values.mode === 'login_email' ? 'login_email' : 'login';
+                if (values.content) {
+                    PuockEditor.insertText('[' + tag + ']' + values.content + '[/' + tag + ']');
+                }
+            }
+        });
+    });
+};
+
+// 初始化输入密码可见按钮
+PuockEditor.initPasswordButton = function() {
+    $('#wmd-button-row').append('<li class="wmd-button" id="wmd-password-button" title="插入密码可见"><span style="font-size:12px;font-weight:600;line-height:20px;">密</span></li>');
+
+    $('#wmd-password-button').on('click', function() {
+        var selected = PuockEditor.getSelectedText();
+        PuockEditor.showModal({
+            title: '插入密码可见内容',
+            fields: [
+                {
+                    name: 'pass',
+                    label: '访问密码',
+                    placeholder: '例如：123456',
+                    defaultValue: '123456',
+                    required: true
+                },
+                {
+                    name: 'desc',
+                    label: '提示说明（可选）',
+                    placeholder: '此处含有隐藏内容，需要正确输入密码后可见！',
+                    defaultValue: '输入密码可见'
+                },
+                {
+                    name: 'content',
+                    label: '隐藏内容',
+                    placeholder: '请输入加密隐藏内容',
+                    defaultValue: selected || '',
+                    required: true
+                }
+            ],
+            onConfirm: function(values) {
+                if (values.pass && values.content) {
+                    var descAttr = values.desc ? " desc='" + values.desc.replace(/'/g, '') + "'" : '';
+                    PuockEditor.insertText("[password pass='" + values.pass.replace(/'/g, '') + "'" + descAttr + "]" + values.content + "[/password]");
+                }
+            }
+        });
+    });
+};
+
+// 初始化彩色按钮短代码
+PuockEditor.initColorBtnButton = function() {
+    $('#wmd-button-row').append('<li class="wmd-button" id="wmd-colorbtn-button" title="插入彩色按钮"><span style="font-size:12px;font-weight:600;line-height:20px;">钮</span></li>');
+
+    $('#wmd-colorbtn-button').on('click', function() {
+        var selected = PuockEditor.getSelectedText();
+        PuockEditor.showModal({
+            title: '插入彩色按钮',
+            fields: [
+                {
+                    name: 'style',
+                    label: '按钮风格',
+                    type: 'select',
+                    defaultValue: 'primary',
+                    options: [
+                        {value: 'primary', label: '主题蓝 (btn-primary)'},
+                        {value: 'success', label: '绿色 (btn-success)'},
+                        {value: 'danger', label: '红色 (btn-danger)'},
+                        {value: 'warning', label: '黄色 (btn-warning)'},
+                        {value: 'info', label: '青色 (btn-info)'},
+                        {value: 'dark', label: '深色 (btn-dark)'},
+                        {value: 'link', label: '链接样式 (btn-link)'}
+                    ]
+                },
+                {
+                    name: 'href',
+                    label: '链接地址',
+                    placeholder: 'https://example.com',
+                    defaultValue: 'https://',
+                    required: true
+                },
+                {
+                    name: 'text',
+                    label: '按钮文字',
+                    placeholder: '立即前往',
+                    defaultValue: selected || '立即前往',
+                    required: true
+                }
+            ],
+            onConfirm: function(values) {
+                if (values.href && values.text) {
+                    var style = values.style || 'primary';
+                    PuockEditor.insertText("[btn-" + style + " href='" + values.href.replace(/'/g, '') + "']" + values.text + "[/btn-" + style + "]");
+                }
+            }
+        });
+    });
+};
+
+// 初始化音频短代码按钮
+PuockEditor.initMusicButton = function() {
+    $('#wmd-button-row').append('<li class="wmd-button" id="wmd-music-button" title="插入音频播放"><span style="font-size:12px;font-weight:600;line-height:20px;">音</span></li>');
+
+    $('#wmd-music-button').on('click', function() {
+        PuockEditor.showModal({
+            title: '插入音频播放',
+            fields: [{
+                name: 'url',
+                label: '音频直链地址',
+                placeholder: 'https://example.com/audio.mp3',
+                required: true
+            }],
+            onConfirm: function(values) {
+                if (values.url) {
+                    PuockEditor.insertText('[music]' + values.url + '[/music]');
+                }
+            }
+        });
+    });
+};
+
+// 初始化视频短代码按钮
+PuockEditor.initVideoButton = function() {
+    $('#wmd-button-row').append('<li class="wmd-button" id="wmd-video-button" title="插入视频播放"><span style="font-size:12px;font-weight:600;line-height:20px;">视</span></li>');
+
+    $('#wmd-video-button').on('click', function() {
+        PuockEditor.showModal({
+            title: '插入视频播放',
+            fields: [
+                {
+                    name: 'url',
+                    label: '视频链接（支持 MP4 直链 / B站 / YouTube）',
+                    placeholder: 'https://example.com/video.mp4',
+                    required: true
+                },
+                {
+                    name: 'pic',
+                    label: '封面图片地址（可选）',
+                    placeholder: 'https://example.com/poster.jpg'
+                },
+                {
+                    name: 'autoplay',
+                    label: '自动播放',
+                    type: 'select',
+                    defaultValue: 'false',
+                    options: [
+                        {value: 'false', label: '否'},
+                        {value: 'true', label: '是'}
+                    ]
+                }
+            ],
+            onConfirm: function(values) {
+                if (values.url) {
+                    var picAttr = values.pic ? " pic='" + values.pic.replace(/'/g, '') + "'" : '';
+                    var autoAttr = values.autoplay === 'true' ? " autoplay='true'" : '';
+                    PuockEditor.insertText("[video url='" + values.url.replace(/'/g, '') + "'" + picAttr + autoAttr + "]");
+                }
+            }
+        });
+    });
+};
 </script>
 EOF;
     }
@@ -484,12 +690,24 @@ EOF;
  * @return string
  */
 function get_article_summary($post, $length = 100) {
-    // 如果有自定义摘要字段
+    // 如果有自定义摘要字段（同样剥离隐藏短代码防止明文泄露）
+    $customSummary = '';
     if (is_array($post) && isset($post['fields']) && !empty($post['fields']['summary'])) {
-        return $post['fields']['summary'];
+        $customSummary = (string)$post['fields']['summary'];
+    } elseif (is_object($post)) {
+        $f = function_exists('puock_get_item_fields') ? puock_get_item_fields($post) : ($post->fields ?? null);
+        if (is_object($f) && !empty($f->summary)) {
+            $customSummary = (string)$f->summary;
+        }
     }
-    if (is_object($post) && isset($post->fields) && !empty($post->fields->summary)) {
-        return $post->fields->summary;
+    if ($customSummary !== '') {
+        if (function_exists('puock_strip_hidden_shortcodes')) {
+            $customSummary = puock_strip_hidden_shortcodes($customSummary);
+        }
+        $customSummary = trim(str_replace(["\r", "\n", "\t"], '', strip_tags($customSummary)));
+        if ($customSummary !== '') {
+            return $customSummary;
+        }
     }
     // 否则自动截取正文
     $text = '';
@@ -503,10 +721,12 @@ function get_article_summary($post, $length = 100) {
         return '暂无摘要';
     }
     
-    if (function_exists('puock_strip_reply_shortcode')) {
+    if (function_exists('puock_strip_hidden_shortcodes')) {
+        $text = puock_strip_hidden_shortcodes($text);
+    } elseif (function_exists('puock_strip_reply_shortcode')) {
         $text = puock_strip_reply_shortcode($text);
     } else {
-        $text = preg_replace('/\[reply\][\s\S]*?\[\/reply\]/i', '', $text);
+        $text = preg_replace('/\[(reply|login|login_email|password)\b[^\]]*\][\s\S]*?\[\/\1\]/i', '', $text);
     }
     $text = strip_tags($text); // 去除HTML标签
     $text = str_replace(["\r", "\n", "\t"], '', $text); // 去除换行和制表

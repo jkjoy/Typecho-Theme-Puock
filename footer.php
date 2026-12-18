@@ -1,7 +1,7 @@
 <?php if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 if ($this->is('index')):
-if ($this->options->cmsmodel): 
-$this->need('cms.php'); 
+if ($this->options->cmsmodel && (string)($this->options->cms_show_2box ?? '1') !== '0'):
+$this->need('cms.php');
 endif;
 if ($this->options->friendlink): ?>
 <div class="p-block index-links">
@@ -99,11 +99,15 @@ echo $pkHomeLinksHtml !== '' ? $pkHomeLinksHtml : '<span class="c-sub t-sm">æš‚æ
             "link_blank_open": true,
             "mode_switch": true,
             "off_img_viewer": <?php echo $this->options->off_img_viewer === '1' ? 'true' : 'false'; ?>,
-            "off_code_highlighting": <?php echo $this->options->off_code_highlighting === '1' ? 'true' : 'false'; ?>
+            "off_code_highlighting": <?php echo $this->options->off_code_highlighting === '1' ? 'true' : 'false'; ?>,
+            "dplayer": <?php echo ((string)($this->options->dplayer ?? '0') === '1') ? 'true' : 'false'; ?>
         };
     </script>
     <?php $pkVerFooter = htmlspecialchars((string)get_theme_version(), ENT_QUOTES, 'UTF-8'); ?>
     <script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/libs.min.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-libs-js"></script>
+    <?php if ((string)($this->options->dplayer ?? '0') === '1'): ?>
+    <script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/dplayer/DPlayer.min.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-dplayer-js"></script>
+    <?php endif; ?>
     <script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/layer/layer.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-layer-js"></script>
 	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/spark-md5.min.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-spark-md5-js"></script>
 	<script type="text/javascript" data-no-instant src="<?php $this->options->themeUrl('assets/js/html2canvas.min.js'); ?>?ver=<?php echo $pkVerFooter; ?>" id="puock-html2canvas-js"></script>

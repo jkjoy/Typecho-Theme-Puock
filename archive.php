@@ -1,84 +1,79 @@
 <?php
 if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 $this->need('header.php');
+
+$pkShowSidebar = !empty($this->options->showsidebar);
+$pkIsListMode = !empty($this->options->listmodel);
+$pkIsCategory = $this->is('category');
+$pkCatCtx = $pkIsCategory ? puock_get_current_category_context($this) : ['current' => null, 'ancestors' => [], 'children' => []];
+
+if ($pkIsCategory && !empty($pkCatCtx['current'])) {
+    puock_apply_category_sticky_query($this, $pkCatCtx);
+}
+puock_preload_views_for_archive($this);
 ?>
+<?php if ($pkIsCategory): ?>
+<div class="cat-top-info mb15">
+    <?php puock_render_archive_breadcrumb($this, $pkCatCtx); ?>
+    <?php if (!empty($pkCatCtx['children'])): ?>
+        <div class="mt10 row pl-3 ps-3 child-cat">
+            <?php foreach ($pkCatCtx['children'] as $catChild): ?>
+                <div class="col-lg-2 col-md-3 col-sm-4 col-6 pl-0 ps-0 text-center">
+                    <a href="<?php echo htmlspecialchars((string)$catChild['permalink'], ENT_QUOTES, 'UTF-8'); ?>"
+                       class="a-link t-md ta3 p-block pt-2 pb-2 d-inline-block w-100 abhl ww">
+                        <span><?php echo htmlspecialchars((string)$catChild['name'], ENT_QUOTES, 'UTF-8'); ?></span>
+                    </a>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+</div>
+<?php else: ?>
+    <?php puock_render_archive_breadcrumb($this, $pkCatCtx); ?>
+<?php endif; ?>
+
 <div class="row row-cols-1">
-<?php if ($this->options->showsidebar): ?>    
-<div class="col-lg-8 col-md-12 animated fadeInLeft ">
-<div class="animated fadeInLeft ">
+<?php if ($pkShowSidebar): ?>
+<div class="col-lg-8 col-md-12 animated fadeInLeft">
+<div class="animated fadeInLeft">
 <?php else: ?>
 <div class="col-lg-12 col-md-12">
-<div class="row box-plr15">
+<div class="box-plr15">
 <?php endif; ?>
 <div> <!--文章列表-->
 <div id="posts">
-<?php if ($this->options->listmodel): ?>
-<div class=" mr-0 ml-0">  
-<?php while ($this->next()):
-$coverImage = getPostThumb($this->content, $this->cid, $this->fields ?? null, 400, 300, 1, 85);
-?>
-<article class="block card-plain post-item p-block post-item-list">
-<div class="thumbnail"> 
-<a class="t-sm ww" href="<?php $this->permalink() ?>"> 
-<img title="<?php $this->title() ?>" alt="<?php $this->title() ?>" src='<?php $this->options->themeUrl('assets/img/load.svg'); ?>' class='lazy' data-src='<?php echo htmlspecialchars((string)$coverImage, ENT_QUOTES, 'UTF-8'); ?>' /> 
-</a> 
-</div>
-<div class="post-info">
-<div class="info-top">
-<h2 class="info-title"> 
-<?php if (isset($this->isSticky) && $this->isSticky):echo $this->stickyHtml; endif; foreach($this->categories as $category): ?>
-<a class="badge d-none d-md-inline-block bg-primary ahfff" href="<?php echo htmlspecialchars((string)$category['permalink'], ENT_QUOTES, 'UTF-8'); ?>">
-<i class="fa-regular fa-folder-open"></i> <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
-</a> 
-<?php endforeach; ?>
-<a class="a-link" title="<?php $this->title() ?>" href="<?php $this->permalink() ?>"><?php $this->title() ?></a> 
-</h2>
-<div class="info-meta c-sub text-2line d-none d-md-block"><?php $this->excerpt(200, '...'); ?></div>
-</div>
-<div class="info-footer w-100">
-<div> 
-<span class="t-sm c-sub"> 
-<span class="mr-2">
-<i class="fa-regular fa-eye mr-1"></i>
-<span class="view">浏览：<?php get_post_view($this) ?></span>
-<span class="t-sm d-none d-sm-inline-block">次阅读</span>
-</span> 
-<a class="c-sub-a" href="<?php $this->permalink() ?>#comments"> 
-<i class="fa-regular fa-comment mr-1"></i><?php $this->commentsNum('0', '1', '%d'); ?>
-<span class="t-sm d-none d-sm-inline-block">个评论</span>
-</a> 
-</span> 
-</div>
-<div> 
-<?php foreach($this->categories as $category): ?>
-<a class="c-sub-a t-sm ml-md-2 line-h-20 d-inline-block d-md-none" href="<?php echo htmlspecialchars((string)$category['permalink'], ENT_QUOTES, 'UTF-8'); ?>">
-<i class="fa-regular fa-folder-open"></i> <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
-</a> 
-<?php endforeach; ?>
-<span class="t-sm ml-md-2 c-sub line-h-20 d-none d-md-inline-block">
-<i class="fa-regular fa-clock"></i> <?php $this->date(); ?>
-</span> 
-</div>
-</div>
-</div> 
-<span class="title-l-c bg-primary"></span>
-</article>  
-<?php endwhile; ?>
-</div>
-<div class="mt20 p-flex-s-right">
-<?php $this->pageNav('&laquo;', '&raquo;', 1, '...', array(
-                'wrapTag' => 'ul',
-                'wrapClass' => 'pagination comment-ajax-load',
-                'itemTag' => 'li',
-                'textTag' => 'span',
+<?php if ($this->have()): ?>
+    <?php if ($pkIsListMode): ?>
+        <div class="mr-0 ml-0">
+            <?php while ($this->next()):
+                $pkPostData = puock_extract_post_item_data($this, $pkIsCategory);
+                echo puock_render_post_item_html($pkPostData, true);
+            endwhile; ?>
+        </div>
+    <?php else: ?>
+        <?php $this->need('card.php'); ?>
+    <?php endif; ?>
+
+    <?php if ($this->getTotalPage() > 1): ?>
+        <div class="mt20 p-flex-s-right">
+            <?php $this->pageNav('&laquo;', '&raquo;', 1, '...', array(
+                'wrapTag'      => 'ul',
+                'wrapClass'    => 'pagination comment-ajax-load',
+                'itemTag'      => 'li',
+                'textTag'      => 'span',
                 'currentClass' => 'cur',
-                'prevClass' => 'prev',
-                'nextClass' => 'next'
+                'prevClass'    => 'prev',
+                'nextClass'    => 'next',
             )); ?>
+        </div>
+    <?php endif; ?>
+<?php else: ?>
+    <?php puock_render_content_none($this); ?>
+<?php endif; ?>
 </div>
-<?php else:$this->need('card.php');endif; ?>        
 </div>
 </div>
 </div>
+<?php if ($pkShowSidebar): $this->need('sidebar.php'); endif; ?>
 </div>
-<?php if ($this->options->showsidebar):$this->need('sidebar.php'); endif;$this->need('footer.php'); ?>
+<?php $this->need('footer.php'); ?>

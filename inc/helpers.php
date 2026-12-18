@@ -113,13 +113,83 @@ function themeInit($archive)
     Helper::options()->commentsMaxNestingLevels = 999;
     Helper::options()->commentsOrder = 'DESC';
 
-    // 站外链接跳转提醒（文章/页面/评论）及摘要隐蔽内容过滤
+    $isFeedRequest = (bool)preg_match('#^/(?:index\.php/)?feed(?:/|$)#i', $requestPath);
+    $archiveParam = is_object($archive) ? $archive->parameter : null;
+    if (is_object($archiveParam) && !empty($archiveParam->isFeed)) {
+        $isFeedRequest = true;
+    }
+    $GLOBALS['puock_is_feed'] = $isFeedRequest;
+
+    // CMS 模式首页与分类页每页文章数同步（避免第 2 页及以上误判 404；RSS 聚合保持默认条数）
+    if (!$isFeedRequest && is_object($archive) && method_exists($archive, 'is') && is_object($archiveParam)) {
+        $options = Helper::options();
+        if ($archive->is('index') && !empty($options->cmsmodel)) {
+            $cmsNewNum = (int)($options->cms_show_new_num ?? 6);
+            if ($cmsNewNum > 0) {
+                $archiveParam->pageSize = $cmsNewNum;
+            }
+        } elseif ($archive->is('category')) {
+            $catPerPage = (int)($options->category_posts_per_page ?? 0);
+            if ($catPerPage > 0) {
+                $archiveParam->pageSize = $catPerPage;
+            }
+        }
+    }
+
+    // 捕获文章/页面内 [password] 与 [login_email] 邮箱验证表单提交（须在 header 输出前处理）
+    if (!$isFeedRequest && is_object($archive) && method_exists($archive, 'is') && $archive->is('single')) {
+        if (function_exists('puock_capture_password_shortcode_submit')) {
+            puock_capture_password_shortcode_submit($archive);
+        }
+        if (function_exists('puock_capture_email_verify_submit')) {
+            puock_capture_email_verify_submit($archive);
+        }
+    }
+
+    // 站外链接跳转提醒（文章/页面/评论）、Markdown 前置隐藏短代码拦截（阻断脚注逃逸）及摘要（<!--more--> 截断前后）过滤
+    // 使用较高权重（_99）确保在第三方 content/excerpt Markdown 插件之后仍有最终裁决权：
+    // 若原文无隐藏短代码则直接保留第三方插件渲染结果；若含隐藏短代码则在 Markdown 前剥离/拦截后再转换，彻底杜绝脚注逃逸。
     if (class_exists('Typecho_Plugin')) {
+        Typecho_Plugin::factory('Widget_Abstract_Contents')->content_99 = 'puock_filter_content_pre_markdown';
         Typecho_Plugin::factory('Widget_Abstract_Contents')->contentEx = 'puock_filter_external_links_to_go';
+        Typecho_Plugin::factory('Widget_Abstract_Contents')->excerpt_99 = 'puock_filter_excerpt_pre_more';
         Typecho_Plugin::factory('Widget_Abstract_Contents')->excerptEx = 'puock_filter_excerpt_safe';
         Typecho_Plugin::factory('Widget_Abstract_Comments')->contentEx = 'puock_filter_external_links_to_go';
         if (function_exists('puock_on_finish_comment')) {
             Typecho_Plugin::factory('Widget_Feedback')->finishComment = 'puock_on_finish_comment';
+        }
+        // 搜索页与 RSS 搜索聚合均需过滤仅命中隐藏短代码的文章，防止通过 /feed/search/ 侧信道探测
+        if (is_object($archive) && method_exists($archive, 'is') && $archive->is('search') && function_exists('puock_filter_search_hidden_shortcodes')) {
+            Typecho_Plugin::factory('Widget_Archive')->query = 'puock_filter_search_hidden_shortcodes';
+        }
+    }
+
+    // Typecho 在 singleHandle 阶段（早于 themeInit）已预先生成 $archive->description，
+    // 注册 excerptEx 后必须在此重新生成安全描述，避免隐藏短代码正文及 pass="..." 泄露到 HTML meta description。
+    if (is_object($archive) && method_exists($archive, 'is') && $archive->is('single') && method_exists($archive, 'setDescription')) {
+        if (!empty($archive->hidden)) {
+            $archive->setDescription(_t('此内容被密码保护'));
+        } else {
+            $fields = function_exists('puock_get_item_fields') ? puock_get_item_fields($archive) : null;
+            $descSource = '';
+            if (is_object($fields) && !empty($fields->summary)) {
+                $descSource = (string)$fields->summary;
+            } else {
+                $descSource = (string)$archive->excerpt;
+            }
+            if (function_exists('puock_strip_hidden_shortcodes')) {
+                $descSource = puock_strip_hidden_shortcodes($descSource);
+            }
+            $plainDesc = trim((string)preg_replace('/\s+/u', ' ', strip_tags($descSource)));
+            if ($plainDesc === '') {
+                $plainDesc = (string)$archive->title;
+            }
+            if (class_exists('\\Typecho\\Common')) {
+                $plainDesc = \Typecho\Common::subStr($plainDesc, 0, 100, '...');
+            } elseif (mb_strlen($plainDesc, 'UTF-8') > 100) {
+                $plainDesc = mb_substr($plainDesc, 0, 100, 'UTF-8') . '...';
+            }
+            $archive->setDescription($plainDesc);
         }
     }
 }
@@ -355,16 +425,118 @@ function puock_rewrite_external_links_to_go($html)
     );
 }
 
+/**
+ * 在 Markdown 转换前优先执行隐藏短代码拦截（防止 Markdown 解析器或第三方 Markdown 插件将隐藏块内的 [^footnote] 脚注提升到文章末尾造成泄露）
+ */
+function puock_filter_content_pre_markdown($text, $widget, $lastResult = null)
+{
+    $isFeed = !empty($GLOBALS['puock_is_feed']);
+    if (!$isFeed && is_object($widget)) {
+        try {
+            $wp = $widget->parameter;
+            if (is_object($wp) && !empty($wp->isFeed)) {
+                $isFeed = true;
+            }
+        } catch (Throwable $e) {
+        }
+    }
+
+    $raw = (string)$text;
+    $hasHidden = function_exists('puock_contains_hidden_shortcode')
+        ? puock_contains_hidden_shortcode($raw)
+        : (bool)preg_match('/\[(reply|login_email|login|password)(?=[\s\]])/i', $raw);
+
+    // 若第三方 content 插件已完成渲染且原文不含任何隐藏短代码，直接保留其结果
+    if (!empty($lastResult) && !$hasHidden) {
+        return (string)$lastResult;
+    }
+
+    $placeholders = [];
+    if ($isFeed) {
+        if (function_exists('puock_strip_hidden_shortcodes')) {
+            $raw = puock_strip_hidden_shortcodes($raw, "\n\n（此处包含隐藏内容，请访问原文查看）\n\n");
+        }
+    } elseif (class_exists('ContentFilter') && method_exists('ContentFilter', 'resolveHiddenShortcodes')) {
+        $raw = ContentFilter::resolveHiddenShortcodes($raw, $widget, true, $placeholders);
+    }
+
+    $html = $raw;
+    if (is_object($widget)) {
+        if (!empty($widget->isMarkdown) && method_exists($widget, 'markdown')) {
+            $html = (string)$widget->markdown($raw);
+        } elseif (method_exists($widget, 'autoP')) {
+            $html = (string)$widget->autoP($raw);
+        }
+    }
+
+    if (!empty($placeholders) || strpos($html, '<!--PUOCK_VIS_') !== false) {
+        if (class_exists('ContentFilter') && method_exists('ContentFilter', 'restorePreMarkdownPlaceholders')) {
+            $html = ContentFilter::restorePreMarkdownPlaceholders($html, $placeholders);
+        }
+    }
+
+    return $html;
+}
+
 function puock_filter_external_links_to_go($content, $widget, $lastResult)
 {
     $content = empty($lastResult) ? $content : $lastResult;
+    $isFeed = !empty($GLOBALS['puock_is_feed']);
+    if (!$isFeed && is_object($widget)) {
+        try {
+            $wp = $widget->parameter;
+            if (is_object($wp) && !empty($wp->isFeed)) {
+                $isFeed = true;
+            }
+        } catch (Throwable $e) {
+        }
+    }
+    if ($isFeed && function_exists('puock_strip_hidden_shortcodes')) {
+        $content = puock_strip_hidden_shortcodes((string)$content, '<p>（此处包含隐藏内容，请访问原文查看）</p>');
+    }
     return puock_rewrite_external_links_to_go($content);
+}
+
+/**
+ * 在 Typecho 按 <!--more--> 截断摘要前先剥离隐藏短代码，同时保留隐藏块内的 <!--more--> 截断语义，
+ * 既避免跨 <!--more--> 的隐藏内容泄露，也避免截断标记之后的公开正文混入摘要；
+ * 若第三方 excerpt 插件已返回 $lastResult，仅当原文不含隐藏短代码时直接沿用，含隐藏短代码时从原文剥离后再转换以防脚注泄露。
+ */
+function puock_filter_excerpt_pre_more($text, $widget, $lastResult = null)
+{
+    $raw = (string)$text;
+    $hasHidden = function_exists('puock_contains_hidden_shortcode')
+        ? puock_contains_hidden_shortcode($raw)
+        : (bool)preg_match('/\[(reply|login_email|login|password)(?=[\s\]])/i', $raw);
+
+    if (!empty($lastResult) && !$hasHidden) {
+        return (string)$lastResult;
+    }
+
+    if (function_exists('puock_strip_hidden_shortcodes')) {
+        $raw = puock_strip_hidden_shortcodes($raw, '', true);
+    } elseif (function_exists('puock_strip_reply_shortcode')) {
+        $raw = puock_strip_reply_shortcode($raw);
+    }
+
+    if (is_object($widget)) {
+        if (!empty($widget->isMarkdown) && method_exists($widget, 'markdown')) {
+            return (string)$widget->markdown($raw);
+        }
+        if (method_exists($widget, 'autoP')) {
+            return (string)$widget->autoP($raw);
+        }
+    }
+
+    return $raw;
 }
 
 function puock_filter_excerpt_safe($content, $widget, $lastResult)
 {
     $content = empty($lastResult) ? $content : $lastResult;
-    if (function_exists('puock_strip_reply_shortcode')) {
+    if (function_exists('puock_strip_hidden_shortcodes')) {
+        $content = puock_strip_hidden_shortcodes((string)$content);
+    } elseif (function_exists('puock_strip_reply_shortcode')) {
         $content = puock_strip_reply_shortcode((string)$content);
     }
     return puock_rewrite_external_links_to_go($content);

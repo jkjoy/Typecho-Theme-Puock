@@ -89,6 +89,9 @@
 	<?php endif; ?>
 	<link rel="stylesheet" href="<?php $this->options->themeUrl('assets/css/style.lite.css'); ?>?ver=<?php echo $pkThemeVer; ?>" type="text/css" media="all" />
 	<link rel="stylesheet" href="<?php $this->options->themeUrl('assets/css/highlight.css'); ?>?ver=<?php echo $pkThemeVer; ?>" type="text/css" media="all" />
+	<?php if ((string)($this->options->dplayer ?? '0') === '1'): ?>
+	<link rel="stylesheet" data-no-instant href="<?php $this->options->themeUrl('assets/dplayer/DPlayer.min.css'); ?>?ver=<?php echo $pkThemeVer; ?>" type="text/css" media="all" />
+	<?php endif; ?>
 	<script src='<?php $this->options->themeUrl('assets/js/jquery.min.js'); ?>?ver=<?php echo $pkThemeVer; ?>' type="text/javascript"></script>
 	<!-- 通过自有函数输出HTML头部信息 -->
 	<?php $this->header(); ?>
@@ -268,46 +271,33 @@
 <main id="content" class="mt15 container" role="main"> <!--全局上方-->
 <?php if($this->options->adlisttop): ?>
 <div class="puock-text p-block t-md ad-global-top"><?php $this->options->adlisttop(); ?></div>
-<?php endif;if($this->options->gonggao): ?>
+<?php endif;
+$pkGlobalNotices = function_exists('puock_parse_global_notices') ? puock_parse_global_notices() : [];
+if (!empty($pkGlobalNotices)):
+$pkNoticeSwiperArgs = puock_get_global_notice_swiper_args(count($pkGlobalNotices));
+?>
 <div class="puock-text p-block t-md global-top-notice">
-<div data-swiper="init" data-swiper-class="global-top-notice-swiper" data-swiper-args='{"direction":"vertical","autoplay":{"delay":3000,"disableOnInteraction":false},"loop":true}'>
+<div data-swiper="init" data-swiper-class="global-top-notice-swiper" data-swiper-args='<?php echo htmlspecialchars($pkNoticeSwiperArgs, ENT_QUOTES, 'UTF-8'); ?>'>
 <div class="swiper global-top-notice-swiper">
 <div class="swiper-wrapper">
-<?php
-// 获取公告内容
-$gonggao = $this->options->gonggao;
-if ($gonggao) {
-    // 按行分割
-    $lines = explode("\n", $gonggao);
-    foreach ($lines as $line) {
-        $parts = explode('|', $line);
-        // 只处理格式正确的行
-        if (count($parts) >= 3) {
-            $title = trim($parts[0]);
-            $url = trim($parts[1]);
-            $icon = trim($parts[2]);
-            $isSafeHref = $url !== '' && (!function_exists('puock_is_safe_download_url') || puock_is_safe_download_url($url));
-            $href = $isSafeHref ? htmlspecialchars($url, ENT_QUOTES, 'UTF-8') : '';
-            // 图标为空时使用默认
-            $icon_class = $icon !== '' ? htmlspecialchars($icon, ENT_QUOTES, 'UTF-8') : 'fa-regular fa-bell';
-            // 输出 HTML
-            echo '<div class="swiper-slide t-line-1">';
-            if ($href !== '') {
-                echo '<a class="ta3" data-no-instant href="' . $href . '">';
-                echo '<span class="notice-icon"><i class="' . $icon_class . '"></i></span>';
-                echo '<span>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</span>';
-                echo '</a>';
-            } else {
-                echo '<span class="ta3">';
-                echo '<span class="notice-icon"><i class="' . $icon_class . '"></i></span>';
-                echo '<span>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</span>';
-                echo '</span>';
-            }
-            echo '</div>';
-        }
+<?php foreach ($pkGlobalNotices as $notice):
+    $iconClass = htmlspecialchars((string)$notice['icon'], ENT_QUOTES, 'UTF-8');
+    $titleHtml = (string)$notice['title_html'];
+    $href = trim((string)$notice['href']);
+    echo '<div class="swiper-slide t-line-1">';
+    if ($href !== '') {
+        echo '<a class="ta3" data-no-instant href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">';
+        echo '<span class="notice-icon"><i class="' . $iconClass . '"></i></span>';
+        echo '<span>' . $titleHtml . '</span>';
+        echo '</a>';
+    } else {
+        echo '<span class="ta3">';
+        echo '<span class="notice-icon"><i class="' . $iconClass . '"></i></span>';
+        echo '<span>' . $titleHtml . '</span>';
+        echo '</span>';
     }
-}
-?>
+    echo '</div>';
+endforeach; ?>
 </div>
 </div>
 </div>

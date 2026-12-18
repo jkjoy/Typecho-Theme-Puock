@@ -1,6 +1,73 @@
 <?php
 if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 
+// 首页无刷新「加载更多」AJAX 接口
+if (!defined('__TYPECHO_ADMIN__') && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && (($_POST['pk_action'] ?? '') === 'load_more_posts')) {
+    if (!headers_sent()) {
+        header('Content-Type: application/json; charset=UTF-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    }
+
+    $currentPaged = isset($_POST['paged']) ? max(1, (int)$_POST['paged']) : 1;
+    $nextPaged = $currentPaged + 1;
+
+    try {
+        // AJAX 请求在 themeInit 前拦截退出，此处提前注册内容/摘要安全过滤，确保隐藏短代码与脚注不会泄露
+        if (class_exists('Typecho_Plugin')) {
+            if (function_exists('puock_filter_content_pre_markdown')) {
+                Typecho_Plugin::factory('Widget_Abstract_Contents')->content_99 = 'puock_filter_content_pre_markdown';
+            }
+            if (function_exists('puock_filter_excerpt_pre_more')) {
+                Typecho_Plugin::factory('Widget_Abstract_Contents')->excerpt_99 = 'puock_filter_excerpt_pre_more';
+            }
+            if (function_exists('puock_filter_excerpt_safe')) {
+                Typecho_Plugin::factory('Widget_Abstract_Contents')->excerptEx = 'puock_filter_excerpt_safe';
+            }
+        }
+
+        $user = Typecho_Widget::widget('Widget_User');
+        $uid = (is_object($user) && $user->hasLogin()) ? (int)$user->uid : 0;
+        $options = Helper::options();
+        $isListMode = !empty($options->listmodel);
+        $cardColClass = puock_get_card_col_class();
+
+        $res = puock_query_home_posts_page($nextPaged, $uid);
+        $html = '';
+        $contentsWidget = puock_create_contents_widget_from_rows($res['posts']);
+        if (is_object($contentsWidget)) {
+            puock_preload_views_for_archive($contentsWidget);
+            while ($contentsWidget->next()) {
+                $postData = puock_extract_post_item_data($contentsWidget, false);
+                $html .= puock_render_post_item_html($postData, $isListMode, $cardColClass);
+            }
+        } else {
+            $enriched = puock_enrich_post_rows_batch($res['posts']);
+            foreach ($enriched as $row) {
+                $postData = puock_extract_post_item_data($row, false);
+                $html .= puock_render_post_item_html($postData, $isListMode, $cardColClass);
+            }
+        }
+
+        echo json_encode([
+            'code' => 0,
+            'msg'  => '加载成功',
+            'data' => [
+                'html'     => $html,
+                'paged'    => $nextPaged,
+                'has_more' => !empty($res['has_more']),
+            ],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode([
+            'code' => 1,
+            'msg'  => '加载失败，请稍后重试',
+            'data' => null,
+        ], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // AJAX 处理函数
 if (!defined('__TYPECHO_ADMIN__') && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['likeup']) && isset($_POST['cid'])) {
     if (!headers_sent()) {

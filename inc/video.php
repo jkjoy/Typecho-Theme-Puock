@@ -14,7 +14,35 @@ class VideoParser {
         if (empty($content)) {
             return $content;
         }
+        // 保护代码块、已生成的短代码组件及标签属性内的视频链接，避免误替换
+        $protected = [];
+        $store = static function ($raw) use (&$protected) {
+            $key = '<!--PUOCK_VID_PROTECT_' . count($protected) . '-->';
+            $protected[$key] = $raw;
+            return $key;
+        };
+        $protectPatterns = [
+            '/<pre\b[^>]*>[\s\S]*?<\/pre>/i',
+            '/<code\b[^>]*>[\s\S]*?<\/code>/i',
+            '/<(?:iframe|video|audio)\b[^>]*>[\s\S]*?<\/(?:iframe|video|audio)>/i',
+            '/<div\b[^>]*class="[^"]*(?:p-down-box|pk-dplayer-box|pk-sc-bili|video-player-wrapper)[^"]*"[^>]*>[\s\S]*?<\/div>/i',
+            '/<a\b[^>]*class="[^"]*sc-btn[^"]*"[^>]*>[\s\S]*?<\/a>/i',
+        ];
+        foreach ($protectPatterns as $pat) {
+            $res = @preg_replace_callback($pat, static function ($m) use ($store) {
+                return $store($m[0]);
+            }, $content);
+            if (is_string($res)) {
+                $content = $res;
+            }
+        }
+
         $content = self::replaceVideoLinks($content);
+
+        if (!empty($protected)) {
+            $reversed = array_reverse($protected, true);
+            $content = str_replace(array_keys($reversed), array_values($reversed), $content);
+        }
 
         return $content;
     }
@@ -24,7 +52,7 @@ class VideoParser {
      */
     private static function replaceVideoLinks($content) {
         // 处理a标签中的视频链接
-        $content = preg_replace_callback(
+        $res = @preg_replace_callback(
             '/<a\s+[^>]*href=["\']([^"\']*)["\'][^>]*>.*?<\/a>/i',
             function($matches) {
                 $url = $matches[1];
@@ -38,9 +66,12 @@ class VideoParser {
             },
             $content
         );
+        if (is_string($res)) {
+            $content = $res;
+        }
 
         // 处理纯文本中的视频链接
-        $content = preg_replace_callback(
+        $res = @preg_replace_callback(
             '/https?:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/|bilibili\.com\/video\/|v\.youku\.com\/v_show\/id_)[^\s<]+/i',
             function($matches) {
                 $url = $matches[0];
@@ -54,6 +85,9 @@ class VideoParser {
             },
             $content
         );
+        if (is_string($res)) {
+            $content = $res;
+        }
 
         return $content;
     }
