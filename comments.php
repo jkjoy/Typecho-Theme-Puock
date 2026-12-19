@@ -1,4 +1,14 @@
-<?php if (!defined('__TYPECHO_ROOT_DIR__')) exit; ?>
+<?php if (!defined('__TYPECHO_ROOT_DIR__')) exit;
+if (function_exists('puock_is_comment_closed_globally') && puock_is_comment_closed_globally()) {
+    return;
+}
+$pkPostAuthorOnlyComment = function_exists('puock_is_post_author_only_comment')
+    ? puock_is_post_author_only_comment((int)$this->cid)
+    : false;
+$pkCommentPrivateEnable = !function_exists('puock_opt_bool') || puock_opt_bool('comment_private_enable', true);
+$pkNeedChinese = function_exists('puock_opt_bool') && puock_opt_bool('vd_comment_need_chinese', false);
+$pkUcProfileHref = function_exists('puock_get_user_center_url') ? puock_get_user_center_url('profile') : (string)$this->options->profileUrl;
+?>
 <div class="p-block" id="comments">
     <div>
         <span class="t-lg border-bottom border-primary puock-text pb-2">
@@ -12,7 +22,7 @@
         <div id="<?php $this->respondId(); ?>">
             <form method="post" action="<?php $this->commentUrl() ?>" id="comment-form" class="mt10" role="form">
                 <div class="form-group">
-                    <textarea rows="4" name="text" id="comment" class="form-control form-control-sm t-sm" placeholder="世界这么大发表一下你的看法~" required><?php $this->remember('text'); ?></textarea>
+                    <textarea rows="4" name="text" id="comment" class="form-control form-control-sm t-sm" placeholder="<?php echo $pkNeedChinese ? '世界这么大发表一下你的看法~（评论需包含中文字符）' : '世界这么大发表一下你的看法~'; ?>" required><?php $this->remember('text'); ?></textarea>
                 </div>
 
                 <?php if($this->user->hasLogin()): ?>
@@ -20,7 +30,7 @@
                 <div class="row row-cols-1 comment-info">
                     <input type="text" value="1" hidden name="comment-logged" id="comment-logged">
                     <div class="col-12">
-                        <p class="t-sm c-sub">登录身份: <a href="<?php $this->options->profileUrl(); ?>"><?php $this->user->screenName(); ?></a> . <a href="<?php $this->options->logoutUrl(); ?>" title="Logout">登出 »</a></p>
+                        <p class="t-sm c-sub">登录身份: <a data-no-instant href="<?php echo htmlspecialchars($pkUcProfileHref, ENT_QUOTES, 'UTF-8'); ?>"><?php $this->user->screenName(); ?></a> . <a data-no-instant href="<?php $this->options->logoutUrl(); ?>" title="Logout">登出 »</a></p>
                     </div>
                 </div>
                 <?php else: ?>
@@ -39,8 +49,8 @@
                 </div>
                 <?php endif; ?>
 
-                <div class="p-flex-sbc mt10">
-	                    <div>
+                <div class="p-flex-sbc mt10 flex-wrap gap-2">
+	                    <div class="d-flex align-items-center flex-wrap gap-2">
 	                        <?php if(!$this->user->hasLogin()): ?>
 	                        <div class="d-inline-block">
 	                            <a data-no-instant class="btn btn-primary btn-ssm pk-login-open" href="<?php $this->options->loginUrl(); ?>" title="快捷登录" aria-label="快捷登录">
@@ -48,11 +58,19 @@
 	                            </a>
 	                        </div>
 	                        <?php endif; ?>
+                            <?php if ($pkPostAuthorOnlyComment): ?>
+                            <span class="comment-private-wrap t-sm c-sub">
+                                <i class="fa fa-lock"></i>本文评论仅对作者可见
+                            </span>
+                            <?php elseif ($pkCommentPrivateEnable): ?>
+                            <label class="comment-private-wrap t-sm c-sub mb-0" for="comment_private" style="cursor:pointer">
+                                <input type="checkbox" name="comment_private" id="comment_private" value="1" class="form-check-input mt-0">
+                                <span><i class="fa fa-lock me-1"></i>仅作者可见</span>
+                            </label>
+                            <?php endif; ?>
 	                    </div>
                     <div>
-	                        <?php if($this->is('post')): ?>
 	                        <button id="comment-cancel" type="button" class="btn btn-outline-dark d-none btn-ssm">取消</button>
-	                        <?php endif; ?>
 	                        <button id="comment-smiley" class="btn btn-outline-secondary btn-ssm pk-smiley-open" type="button" title="表情" aria-label="表情">
 	                            <i class="fa-regular fa-face-smile t-md"></i>
 	                        </button>
@@ -186,11 +204,20 @@
     <?php endif; ?>
 </div>
 
-<?php function threadedComments($comments, $options) { ?>
+<?php function threadedComments($comments, $options) {
+    $isAuthorOnly = function_exists('puock_is_comment_author_only') && puock_is_comment_author_only($comments);
+    $canViewComment = !$isAuthorOnly || (function_exists('puock_can_view_comment') && puock_can_view_comment($comments));
+    $showLevel = !function_exists('puock_opt_bool') || puock_opt_bool('comment_level', true);
+    $authorLinkGo = !function_exists('puock_opt_bool') || puock_opt_bool('comment_author_link_go', true);
+    $showUa = !function_exists('puock_opt_bool') || puock_opt_bool('comment_show_ua', true);
+    $showIp = !function_exists('puock_opt_bool') || puock_opt_bool('comment_show_ip', true);
+    $hideOwnerIp = function_exists('puock_opt_bool') && puock_opt_bool('comment_dont_show_owner_ip', false);
+    $isOwnerComment = ((int)$comments->authorId > 0 && (int)$comments->authorId === (int)$comments->ownerId);
+?>
 <li id="<?php $comments->theId(); ?>" class="post-comment">
     <div class="info">
         <div>
-            <?php $mail = $comments->mail;$mailHash = md5(strtolower(trim($mail)));
+            <?php $mail = $comments->mail;$mailHash = md5(strtolower(trim((string)$mail)));
             $cnavatar = Helper::options()->cnavatar ? Helper::options()->cnavatar : 'https://cravatar.cn/avatar/';
             $avatarurl = rtrim($cnavatar, '/') . '/' . $mailHash . '?s=80&d=identicon';
             $loadingImg = Helper::options()->themeUrl . '/assets/img/load.svg';
@@ -209,7 +236,7 @@
                     $authorNameEsc = htmlspecialchars($authorName, ENT_QUOTES, 'UTF-8');
 
                     $authorUrl = trim((string)($comments->url ?? ''));
-                    if ($authorUrl !== '' && function_exists('puock_is_external_url') && function_exists('puock_go_build_url') && puock_is_external_url($authorUrl)) {
+                    if ($authorUrl !== '' && $authorLinkGo && function_exists('puock_is_external_url') && function_exists('puock_go_build_url') && puock_is_external_url($authorUrl)) {
                         $authorUrl = puock_go_build_url($authorUrl);
                     }
 
@@ -220,60 +247,73 @@
                     }
                     ?>
                 </span>
-                <?php $commentApprove = commentApprove($comments, $comments->mail);if ($comments->authorId === $comments->ownerId): ?>
-                <span class="t-sm text-danger">
-                    <i class="fa-regular fa-gem mr-1"></i>博主
-                </span>
-                <?php else: ?>
-                <span class="t-sm c-sub">
-                    <i class="fa-regular fa-gem mr-1"></i><?php echo htmlspecialchars((string)$commentApprove['userLevel'], ENT_QUOTES, 'UTF-8'); ?>
-                </span>
+                <?php if ($showLevel):
+                    $commentApprove = commentApprove($comments, $comments->mail);
+                    if ($isOwnerComment): ?>
+                    <span class="t-sm text-danger">
+                        <i class="fa-regular fa-gem mr-1"></i>博主
+                    </span>
+                    <?php else: ?>
+                    <span class="t-sm c-sub">
+                        <i class="fa-regular fa-gem mr-1"></i><?php echo htmlspecialchars((string)$commentApprove['userLevel'], ENT_QUOTES, 'UTF-8'); ?>
+                    </span>
+                    <?php endif;
+                endif; ?>
+                <?php if ($isAuthorOnly && $canViewComment): ?>
+                    <span class="comment-private-badge"><i class="fa fa-lock me-1"></i>仅作者可见</span>
                 <?php endif; ?>
             </div>
             <div class="t-sm c-sub">
                 <span><?php echo htmlspecialchars((string)friendly_date($comments->created), ENT_QUOTES, 'UTF-8'); ?></span>
+                <?php if ($canViewComment): ?>
                 <button type="button" class="btn btn-link p-0 hide-info animated bounceIn c-sub-a t-sm ml-1 comment-reply" data-coid="<?php echo (int)$comments->coid; ?>"><span class="comment-reply-text"><i class="fa fa-share-from-square"></i>回复</span></button> 
+                <?php endif; ?>
             </div>
         </div>
     </div>
     <div class="content">
         <div class="content-text t-md mt10 puock-text">
-             <?php
-             if ($comments->parent) {
-                 echo getPermalinkFromCoid($comments->parent);
-             }
-             $commentHtml = parse_smiley_shortcode($comments->content);
-             if (function_exists('puock_rewrite_external_links_to_go')) {
-                 $commentHtml = puock_rewrite_external_links_to_go($commentHtml);
-             }
-             echo $commentHtml;
-             ?>
+             <?php if (!$canViewComment): ?>
+                 <div class="fs12 c-sub comment-private-box"><i class="fa fa-lock me-1"></i>评论仅对作者可见</div>
+             <?php else:
+                 if ($comments->parent) {
+                     echo getPermalinkFromCoid($comments->parent);
+                 }
+                 $commentHtml = parse_smiley_shortcode($comments->content);
+                 if ((!function_exists('puock_opt_bool') || puock_opt_bool('link_go_page', true)) && function_exists('puock_rewrite_external_links_to_go')) {
+                     $commentHtml = puock_rewrite_external_links_to_go($commentHtml);
+                 }
+                 echo $commentHtml;
+             endif; ?>
+            <?php if ($showUa || ($showIp && $comments->ip && !($hideOwnerIp && $isOwnerComment))): ?>
             <div class="comment-os c-sub">
-            <?php
-            $deviceInfo = getBrowsersInfo($comments->agent);
-            $icons = getDeviceIcon($deviceInfo);
-            $safeSystem = htmlspecialchars((string)($deviceInfo['system'] ?? ''), ENT_QUOTES, 'UTF-8');
-            $safeSystemVer = htmlspecialchars((string)($deviceInfo['systemVersion'] ?? ''), ENT_QUOTES, 'UTF-8');
-            $safeBrowser = htmlspecialchars((string)($deviceInfo['browser'] ?? ''), ENT_QUOTES, 'UTF-8');
-            $safeBrowserVer = htmlspecialchars((string)($deviceInfo['version'] ?? ''), ENT_QUOTES, 'UTF-8');
-            ?>
-            <!-- 系统信息 -->
-            <span class="mt10" title="<?php echo trim($safeSystem . ' ' . $safeSystemVer); ?>">
-                <?php echo $icons['system']; ?>&nbsp;
-                <?php echo $safeSystem !== '' ? $safeSystem : '未知系统'; ?>
-            </span>
-            <!-- 浏览器信息 -->
-            <span class="mt10" title="<?php echo trim($safeBrowser . ' ' . $safeBrowserVer); ?>">
-                <?php echo $icons['browser']; ?>&nbsp;
-                <?php echo $safeBrowser !== '' ? $safeBrowser : '未知浏览器'; ?>
-            </span>
-            <!-- IP 地理位置 -->   
-                <?php if($comments->ip): ?>
+            <?php if ($showUa):
+                $deviceInfo = getBrowsersInfo($comments->agent);
+                $icons = getDeviceIcon($deviceInfo);
+                $safeSystem = htmlspecialchars((string)($deviceInfo['system'] ?? ''), ENT_QUOTES, 'UTF-8');
+                $safeSystemVer = htmlspecialchars((string)($deviceInfo['systemVersion'] ?? ''), ENT_QUOTES, 'UTF-8');
+                $safeBrowser = htmlspecialchars((string)($deviceInfo['browser'] ?? ''), ENT_QUOTES, 'UTF-8');
+                $safeBrowserVer = htmlspecialchars((string)($deviceInfo['version'] ?? ''), ENT_QUOTES, 'UTF-8');
+                ?>
+                <!-- 系统信息 -->
+                <span class="mt10" title="<?php echo trim($safeSystem . ' ' . $safeSystemVer); ?>">
+                    <?php echo $icons['system']; ?>&nbsp;
+                    <?php echo $safeSystem !== '' ? $safeSystem : '未知系统'; ?>
+                </span>
+                <!-- 浏览器信息 -->
+                <span class="mt10" title="<?php echo trim($safeBrowser . ' ' . $safeBrowserVer); ?>">
+                    <?php echo $icons['browser']; ?>&nbsp;
+                    <?php echo $safeBrowser !== '' ? $safeBrowser : '未知浏览器'; ?>
+                </span>
+            <?php endif; ?>
+            <!-- IP 地理位置 -->
+            <?php if ($showIp && $comments->ip && !($hideOwnerIp && $isOwnerComment)): ?>
                 <span class="mt10" title="IP">
                     <i class="fa-solid fa-location-dot"></i>&nbsp;<?php echo htmlspecialchars((string)get_ip_region($comments->ip), ENT_QUOTES, 'UTF-8'); ?>
                 </span>
             <?php endif; ?>
             </div>
+            <?php endif; ?>
         </div>
     </div>
     <?php if ($comments->children): ?>

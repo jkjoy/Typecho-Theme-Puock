@@ -669,3 +669,415 @@ function getPermalinkFromCoid($coid) {
 	if (empty($row)) return '';
 	return '<a href="#comment-'.$coid.'" class="c-sub">@'.htmlspecialchars((string)$row['author'], ENT_QUOTES, 'UTF-8').'</a>';
 }
+
+/**
+ * 读取所有标记为「仅作者可见」的单条评论 ID 列表
+ *
+ * @return int[]
+ */
+function puock_get_private_comment_ids(bool $forceRefresh = false): array
+{
+    static $cached = null;
+    if ($cached !== null && !$forceRefresh) {
+        return $cached;
+    }
+
+    $ids = [];
+    try {
+        $db = Typecho_Db::get();
+        $row = $db->fetchRow(
+            $db->select('value')
+                ->from('table.options')
+                ->where('name = ?', 'puock_private_comments')
+                ->where('user = ?', 0)
+                ->limit(1)
+        );
+        if (is_array($row) && !empty($row['value'])) {
+            $decoded = json_decode((string)$row['value'], true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $v) {
+                    $iv = (int)$v;
+                    if ($iv > 0) {
+                        $ids[$iv] = $iv;
+                    }
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        $ids = [];
+    }
+
+    $cached = array_values($ids);
+    return $cached;
+}
+
+/**
+ * 判断指定 coid 是否为单条私密评论
+ */
+function puock_is_comment_private_flag(int $coid): bool
+{
+    if ($coid <= 0) {
+        return false;
+    }
+    static $map = null;
+    static $lastCount = -1;
+    $ids = puock_get_private_comment_ids();
+    if ($map === null || $lastCount !== count($ids)) {
+        $map = array_fill_keys($ids, true);
+        $lastCount = count($ids);
+    }
+    return !empty($map[$coid]);
+}
+
+/**
+ * 将指定 coid 写入「仅作者可见」私密评论列表
+ */
+function puock_mark_comment_private(int $coid): bool
+{
+    if ($coid <= 0) {
+        return false;
+    }
+    try {
+        $ids = puock_get_private_comment_ids(true);
+        if (!in_array($coid, $ids, true)) {
+            $ids[] = $coid;
+            sort($ids, SORT_NUMERIC);
+        }
+        $encoded = (string)json_encode(array_values($ids));
+        $db = Typecho_Db::get();
+        $exists = $db->fetchRow(
+            $db->select('name')
+                ->from('table.options')
+                ->where('name = ?', 'puock_private_comments')
+                ->where('user = ?', 0)
+                ->limit(1)
+        );
+        if (is_array($exists) && !empty($exists)) {
+            $db->query(
+                $db->update('table.options')
+                    ->rows(['value' => $encoded])
+                    ->where('name = ?', 'puock_private_comments')
+                    ->where('user = ?', 0)
+            );
+        } else {
+            $db->query(
+                $db->insert('table.options')
+                    ->rows(['name' => 'puock_private_comments', 'user' => 0, 'value' => $encoded])
+            );
+        }
+        // 刷新静态缓存
+        puock_get_private_comment_ids(true);
+        return true;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+/**
+ * 检查文章/页面是否开启了自定义字段「评论仅对作者可见」（author_cat_comment = 1）
+ */
+function puock_is_post_author_only_comment(int $cid, bool $forceRefresh = false): bool
+{
+    static $cache = [];
+    if ($cid <= 0) {
+        return false;
+    }
+    if (!$forceRefresh && array_key_exists($cid, $cache)) {
+        return $cache[$cid];
+    }
+
+    $enabled = false;
+    try {
+        $db = Typecho_Db::get();
+        $row = $db->fetchRow(
+            $db->select('str_value', 'int_value')
+                ->from('table.fields')
+                ->where('cid = ?', $cid)
+                ->where('name = ?', 'author_cat_comment')
+                ->limit(1)
+        );
+        if (is_array($row) && !empty($row)) {
+            $strVal = strtolower(trim((string)($row['str_value'] ?? '')));
+            $intVal = (int)($row['int_value'] ?? 0);
+            $enabled = in_array($strVal, ['1', 'true', 'yes', 'on'], true) || $intVal === 1;
+        }
+    } catch (Throwable $e) {
+        $enabled = false;
+    }
+
+    $cache[$cid] = $enabled;
+    return $enabled;
+}
+
+/**
+ * 提取评论对象或数组中的关键标识
+ */
+function puock_extract_comment_meta($comment): array
+{
+    $coid = 0;
+    $cid = 0;
+    $ownerId = 0;
+    $authorId = 0;
+    $parent = 0;
+
+    if (is_array($comment)) {
+        $coid = (int)($comment['coid'] ?? 0);
+        $cid = (int)($comment['cid'] ?? 0);
+        $ownerId = (int)($comment['ownerId'] ?? 0);
+        $authorId = (int)($comment['authorId'] ?? 0);
+        $parent = (int)($comment['parent'] ?? 0);
+    } elseif (is_object($comment)) {
+        try {
+            $coid = (int)($comment->coid ?? 0);
+            $cid = (int)($comment->cid ?? 0);
+            $ownerId = (int)($comment->ownerId ?? 0);
+            $authorId = (int)($comment->authorId ?? 0);
+            $parent = (int)($comment->parent ?? 0);
+        } catch (Throwable $e) {
+        }
+    }
+
+    if ($ownerId <= 0 && $cid > 0) {
+        static $ownerCache = [];
+        if (!array_key_exists($cid, $ownerCache)) {
+            try {
+                $db = Typecho_Db::get();
+                $row = $db->fetchRow(
+                    $db->select('authorId')
+                        ->from('table.contents')
+                        ->where('cid = ?', $cid)
+                        ->limit(1)
+                );
+                $ownerCache[$cid] = is_array($row) ? (int)($row['authorId'] ?? 0) : 0;
+            } catch (Throwable $e) {
+                $ownerCache[$cid] = 0;
+            }
+        }
+        $ownerId = $ownerCache[$cid];
+    }
+
+    return [
+        'coid'     => $coid,
+        'cid'      => $cid,
+        'ownerId'  => $ownerId,
+        'authorId' => $authorId,
+        'parent'   => $parent,
+    ];
+}
+
+/**
+ * 判断一条评论是否受「仅对作者可见」保护（整篇字段或单条私密勾选）
+ */
+function puock_is_comment_author_only($comment): bool
+{
+    $meta = puock_extract_comment_meta($comment);
+    if ($meta['cid'] > 0 && puock_is_post_author_only_comment($meta['cid'])) {
+        return true;
+    }
+    if ($meta['coid'] > 0 && puock_is_comment_private_flag($meta['coid'])) {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * 判断当前访问者是否有权查看指定评论的正文
+ */
+function puock_can_view_comment($comment): bool
+{
+    $meta = puock_extract_comment_meta($comment);
+    $postAuthorOnly = $meta['cid'] > 0 && puock_is_post_author_only_comment($meta['cid']);
+    $singlePrivate = $meta['coid'] > 0 && puock_is_comment_private_flag($meta['coid']);
+
+    if (!$postAuthorOnly && !$singlePrivate) {
+        return true;
+    }
+
+    // RSS/Feed 输出绝不泄露受保护评论
+    if (!empty($GLOBALS['puock_is_feed'])) {
+        return false;
+    }
+
+    try {
+        $user = Typecho_Widget::widget('Widget_User');
+        if (!is_object($user) || !$user->hasLogin()) {
+            return false;
+        }
+        $uid = (int)$user->uid;
+        if ($user->pass('administrator', true)) {
+            return true;
+        }
+        if ($meta['ownerId'] > 0 && $uid === $meta['ownerId']) {
+            return true;
+        }
+        // 单条私密评论允许已登录的评论本人查看自己发表的内容；整篇「仅作者可见」严格仅对文章作者与管理员可见
+        if (!$postAuthorOnly && $singlePrivate && $meta['authorId'] > 0 && $uid === $meta['authorId']) {
+            return true;
+        }
+    } catch (Throwable $e) {
+        return false;
+    }
+
+    return false;
+}
+
+/**
+ * 判断一段文本是否包含至少一个中文字符
+ */
+function puock_text_has_chinese(string $text): bool
+{
+    return (bool)preg_match('/[\x{4e00}-\x{9fff}\x{3400}-\x{4dbf}]/u', $text);
+}
+
+/**
+ * 评论提交拦截错误响应（兼容 AJAX 与普通表单提交）
+ */
+function puock_abort_comment_submit(string $message, int $httpStatus = 400): void
+{
+    $isAjax = (
+        strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest'
+        || stripos((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json') !== false
+    );
+
+    if ($isAjax) {
+        if (!headers_sent()) {
+            http_response_code($httpStatus);
+            header('Content-Type: application/json; charset=UTF-8');
+        }
+        echo json_encode([
+            'code' => 1,
+            'msg'  => $message,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if (class_exists('\\Typecho\\Widget\\Exception')) {
+        throw new \Typecho\Widget\Exception($message, $httpStatus);
+    }
+    if (class_exists('Typecho_Widget_Exception')) {
+        throw new Typecho_Widget_Exception($message, $httpStatus);
+    }
+    throw new RuntimeException($message, $httpStatus);
+}
+
+/**
+ * Widget_Feedback->comment 前置钩子：
+ * 1) 全站关闭评论拦截
+ * 2) 评论必须包含中文字符校验
+ * 3) 记录「仅作者可见」单条私密评论标记（回复私密评论时自动继承私密属性，防止回复泄露）
+ */
+function puock_on_before_comment($comment, $post)
+{
+    $GLOBALS['puock_pending_private_comment'] = false;
+
+    $isMomentsStaffPublish = false;
+    try {
+        $template = is_object($post) ? (string)($post->template ?? '') : '';
+        $user = Typecho_Widget::widget('Widget_User');
+        if ($template === 'page-moments.php' && is_object($user) && $user->hasLogin() && $user->pass('contributor', true)) {
+            $isMomentsStaffPublish = true;
+        }
+    } catch (Throwable $e) {
+    }
+
+    if (!$isMomentsStaffPublish && function_exists('puock_is_comment_closed_globally') && puock_is_comment_closed_globally()) {
+        puock_abort_comment_submit('全站评论功能已关闭', 403);
+    }
+
+    if (!$isMomentsStaffPublish && function_exists('puock_opt_bool') && puock_opt_bool('vd_comment_need_chinese', false)) {
+        $text = (string)($comment['text'] ?? '');
+        if (!puock_text_has_chinese($text)) {
+            puock_abort_comment_submit('您的评论必须包含至少一个中文字符', 400);
+        }
+    }
+
+    $cid = (int)($comment['cid'] ?? (is_object($post) ? ($post->cid ?? 0) : 0));
+    $parentId = (int)($comment['parent'] ?? 0);
+
+    // 整篇「仅作者可见」文章禁止非作者/非管理员回复他人的评论
+    if ($cid > 0 && $parentId > 0 && puock_is_post_author_only_comment($cid)) {
+        $postOwnerId = is_object($post) ? (int)($post->authorId ?? 0) : 0;
+        $canReply = false;
+        try {
+            $user = Typecho_Widget::widget('Widget_User');
+            if (is_object($user) && $user->hasLogin()) {
+                if ($user->pass('administrator', true) || ($postOwnerId > 0 && (int)$user->uid === $postOwnerId)) {
+                    $canReply = true;
+                }
+            }
+        } catch (Throwable $e) {
+        }
+        if (!$canReply) {
+            puock_abort_comment_submit('本文评论仅对作者可见，无法回复他人评论', 403);
+        }
+    }
+
+    $wantPrivate = false;
+    if (
+        !$isMomentsStaffPublish
+        && function_exists('puock_opt_bool')
+        && puock_opt_bool('comment_private_enable', true)
+        && isset($_POST['comment_private'])
+        && in_array(strtolower(trim((string)$_POST['comment_private'])), ['1', 'true', 'on', 'yes'], true)
+    ) {
+        $wantPrivate = true;
+    }
+
+    // 回复私密评论时自动继承私密属性，避免作者或用户回复时泄露对话
+    if (!$wantPrivate && $parentId > 0 && puock_is_comment_private_flag($parentId)) {
+        $wantPrivate = true;
+    }
+
+    $GLOBALS['puock_pending_private_comment'] = $wantPrivate;
+    return $comment;
+}
+
+/**
+ * Widget_Feedback->finishComment 统一钩子：
+ * 执行 [reply] 解锁标记 + 持久化单条私密评论 ID
+ */
+function puock_on_finish_comment_all($feedback)
+{
+    if (function_exists('puock_on_finish_comment')) {
+        puock_on_finish_comment($feedback);
+    }
+
+    if (!empty($GLOBALS['puock_pending_private_comment'])) {
+        $GLOBALS['puock_pending_private_comment'] = false;
+        $coid = is_object($feedback) ? (int)($feedback->coid ?? 0) : 0;
+        if ($coid > 0) {
+            puock_mark_comment_private($coid);
+        }
+    }
+}
+
+/**
+ * 评论内容安全过滤（Widget_Abstract_Comments->contentEx）：
+ * 拦截 RSS/模板中的私密与仅作者可见评论泄露，并按配置改写外部链接
+ */
+function puock_filter_comment_content_ex($content, $widget, $lastResult)
+{
+    $content = empty($lastResult) ? $content : $lastResult;
+    if (puock_is_comment_author_only($widget) && !puock_can_view_comment($widget)) {
+        return '<p>评论仅对作者可见</p>';
+    }
+    if (!function_exists('puock_opt_bool') || puock_opt_bool('link_go_page', true)) {
+        return function_exists('puock_rewrite_external_links_to_go')
+            ? puock_rewrite_external_links_to_go((string)$content)
+            : (string)$content;
+    }
+    return (string)$content;
+}
+
+/**
+ * 评论摘要安全过滤（Widget_Abstract_Comments->excerptEx）：
+ * 保护侧边栏最新评论与 RSS 摘要不泄露私密/仅作者可见评论
+ */
+function puock_filter_comment_excerpt_ex($excerpt, $widget, $lastResult)
+{
+    $excerpt = empty($lastResult) ? $excerpt : $lastResult;
+    if (puock_is_comment_author_only($widget) && !puock_can_view_comment($widget)) {
+        return '评论仅对作者可见';
+    }
+    return (string)$excerpt;
+}

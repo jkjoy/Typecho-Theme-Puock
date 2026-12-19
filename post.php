@@ -27,7 +27,13 @@ $this->need('header.php');
 			}
 				$pkLogoUrl = trim((string)($this->options->logoUrl ?? ''));
 ?>
-<div id="breadcrumb" class="animated fadeInUp">
+<?php
+$pkShowPostSidebar = puock_show_sidebar_for($this);
+$pkHideViews = puock_hide_post_views();
+$pkPostFields = function_exists('puock_get_item_fields') ? puock_get_item_fields($this) : null;
+$pkCommentClosed = puock_is_comment_closed_globally();
+?>
+<div id="breadcrumb" class="<?php echo puock_box_anim_class('animated fadeInUp'); ?>">
     <nav aria-label="breadcrumb">
         <ol class="breadcrumb">
             <li class="breadcrumb-item"><a class="a-link" href="<?php $this->options->siteUrl(); ?>">首页</a></li>
@@ -42,8 +48,8 @@ $this->need('header.php');
 <div class="puock-text p-block t-md ad-page-top"><?php $this->options->articletop(); ?></div>
 <?php endif; ?>
 <div class="row row-cols-1 post-row">
-    <?php if ($this->options->showsidebar): ?>
-    <div id="post-main" class="col-lg-8 col-md-12 animated fadeInLeft ">
+    <?php if ($pkShowPostSidebar): ?>
+    <div id="post-main" class="col-lg-8 col-md-12 <?php echo puock_box_anim_class('animated fadeInLeft'); ?>">
     <?php else: ?>
     <div id="post-main" class="col-lg-12 col-md-12">
     <?php endif; ?>
@@ -51,18 +57,26 @@ $this->need('header.php');
         <h1 id="post-title" class="mb-0 puock-text t-xxl"><?php $this->title() ?></h1>
     </div>
     <div class="options p-flex-sbc mt20"><div>
+    <?php if (!$pkHideViews): ?>
     <div class="option puock-bg ta3 t-sm mr-1">
         <i class="fa-regular fa-eye mr-1"></i>
         <span id="post-views">
             <span class="view"><?php get_post_view($this) ?></span>
         </span>
         <span>次浏览</span>
-    </div> 
+    </div>
+    <?php else:
+        ob_start();
+        get_post_view($this);
+        ob_end_clean();
+    endif; ?>
+    <?php if (!$pkCommentClosed): ?>
     <a href="#comments">
         <div class="option puock-bg ta3 t-sm mr-1">
             <i class="fa-regular fa-comment mr-1"></i><?php $this->commentsNum('0 评论', '1 评论', '%d 评论'); ?>
         </div>
     </a>
+    <?php endif; ?>
     <?php if($this->user->hasLogin() && $this->user->pass('editor', true)): ?>    
     <a target="_blank" href="<?php $this->options->adminUrl('write-post.php?cid=' . $this->cid); ?>"> 
         <div class="option puock-bg ta3 t-sm mr-1">
@@ -71,30 +85,35 @@ $this->need('header.php');
     </a>                 
     <?php endif; ?>
 </div>
+<?php if ($pkShowPostSidebar): ?>
 <div class="option puock-bg ta3 t-sm mr-1 d-none d-lg-inline-block post-main-size">
     <i class="fa fa-up-right-and-down-left-from-center"></i>
 </div>
+<?php endif; ?>
 </div>
 <div class="mt20 entry-content-box">
-<div class="entry-content show-link-icon content-main puock-text ">
-<p class="fs12 c-sub no-indent"> <i class="fa-regular fa-clock"></i> &nbsp;本文共计<?php echo $wordCount; ?>字，预计需要花费 <?php echo ceil($wordCount / 800); ?>分钟才能阅读完成。 </p>
-<p class="fs12 c-sub">
+<div class="<?php echo puock_entry_content_class('content-main puock-text'); ?>">
+<?php if (puock_opt_bool('post_read_time', true)): ?>
+<p class="fs12 c-sub no-indent"> <i class="fa-regular fa-clock"></i> &nbsp;本文共计<?php echo $wordCount; ?>字，预计需要花费 <?php echo max(1, (int)ceil($wordCount / 800)); ?> 分钟才能阅读完成。 </p>
+<?php endif; ?>
 <?php
-$modified = $this->modified;
-$now = time();
-$days = ($now - $modified) / 86400;
-if($days > 180){
-    echo '<i class="fa fa-circle-exclamation me-1"></i> 本文最后更新于 ' . date('Y-m-d H:i', $modified) . '，文中所关联的信息可能已发生改变，请知悉！';
+if (puock_opt_bool('post_expire_tips_open', true)) {
+    $pkExpireDays = max(1, (int)puock_opt_str('post_expire_tips_day', '180'));
+    $modified = (int)$this->modified;
+    $days = (time() - $modified) / 86400;
+    if ($modified > 0 && $days > $pkExpireDays) {
+        $pkExpireTpl = puock_opt_str('post_expire_tips', '本文最后更新于 {date}，文中所关联的信息可能已发生改变，请知悉！');
+        $pkExpireMsg = str_replace('{date}', date('Y-m-d H:i', $modified), $pkExpireTpl);
+        echo '<p class="fs12 c-sub no-indent"><i class="fa fa-circle-exclamation me-1"></i> ' . htmlspecialchars($pkExpireMsg, ENT_QUOTES, 'UTF-8') . '</p>';
+    }
 }
 ?>
-</p>
 <?php
 	// 手动解析短代码以兼容 Typecho 1.3.0
 	// 获取文章内容
 	ob_start();
 	$this->content();
 	$content = ob_get_clean();
-		$pkPostFields = function_exists('puock_get_item_fields') ? puock_get_item_fields($this) : null;
 		$pkPosterCover = trim((string)getPostCover($pkPublicHtml, $this->cid, $pkPostFields));
 		ob_start();
 		$this->title();
@@ -141,8 +160,45 @@ if($days > 180){
 
 		echo parse_shortcodes($content, $this);
 ?>
+<?php
+if (puock_opt_bool('post_foot_qrcode_open', false)) {
+    $pkFootQrImg = trim((string)($this->options->post_foot_qrcode_img ?? ''));
+    $pkFootQrTitle = trim((string)($this->options->post_foot_qrcode_title ?? ''));
+    if ($pkFootQrImg !== '' && (!function_exists('puock_sanitize_link_url') || puock_sanitize_link_url($pkFootQrImg, true) !== '')) {
+        echo '<div class="post-foot-qrcode text-center mt20 mb10">';
+        echo '<img src="' . htmlspecialchars($pkFootQrImg, ENT_QUOTES, 'UTF-8') . '" alt="' . htmlspecialchars($pkFootQrTitle ?: '二维码', ENT_QUOTES, 'UTF-8') . '" style="max-width:160px;border-radius:6px;" loading="lazy">';
+        if ($pkFootQrTitle !== '') {
+            echo '<p class="c-sub fs12 mt10 mb-0">' . htmlspecialchars($pkFootQrTitle, ENT_QUOTES, 'UTF-8') . '</p>';
+        }
+        echo '</div>';
+    }
+}
+?>
 </div>
 <div class="t-separator c-sub t-sm mt30">正文完</div>
+<?php
+if (puock_opt_bool('page_copy_right', false)) {
+    $pkOriginAuthor = is_object($pkPostFields) ? trim((string)($pkPostFields->origin_author ?? '')) : '';
+    $pkOriginUrl = is_object($pkPostFields) ? trim((string)($pkPostFields->origin_url ?? '')) : '';
+    $pkOriginUrlSafe = ($pkOriginUrl !== '' && function_exists('puock_sanitize_link_url')) ? puock_sanitize_link_url($pkOriginUrl, false) : '';
+    $pkReprintNote = puock_opt_str('post_reprint_note', '除特殊说明外本站文章皆由CC-4.0协议发布，转载请注明出处。');
+    ?>
+    <div class="p-block puock-bg mt20 fs12 c-sub post-copyright-box">
+        <div><strong>本文链接：</strong><a class="c-sub-a" href="<?php $this->permalink(); ?>"><?php $this->permalink(); ?></a></div>
+        <?php if ($pkOriginAuthor !== ''): ?>
+            <div class="mt-1"><strong>文章出处：</strong>
+                <?php if ($pkOriginUrlSafe !== ''): ?>
+                    <a class="c-sub-a" href="<?php echo htmlspecialchars($pkOriginUrlSafe, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer nofollow"><?php echo htmlspecialchars($pkOriginAuthor, ENT_QUOTES, 'UTF-8'); ?></a>
+                <?php else: ?>
+                    <?php echo htmlspecialchars($pkOriginAuthor, ENT_QUOTES, 'UTF-8'); ?>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+        <div class="mt-1"><strong>版权声明：</strong><?php echo htmlspecialchars($pkReprintNote, ENT_QUOTES, 'UTF-8'); ?></div>
+    </div>
+    <?php
+}
+?>
 <div class="footer-info puock-text mt20">
 <div class="mt20 tags">
 <?php if ($this->tags):foreach ($this->tags as $tag): ?>
@@ -192,6 +248,7 @@ if($days > 180){
 			                </div>
 			            </template>
 			            <?php endif; ?>
+			            <?php if (puock_opt_bool('post_poster_open', true)): ?>
 			    <div class="circle-button puock-bg text-center post-poster-open"
 			                role="button"
 			                tabindex="0"
@@ -206,6 +263,7 @@ if($days > 180){
 				            >
 				                <i class="fa-regular fa-images"></i>
 				            </div>
+			            <?php endif; ?>
 			    <div class="circle-button puock-bg text-center share-modal-open" title="分享" aria-label="分享" role="button" tabindex="0">
 			    <i class="fa fa-share-from-square t-md"></i>
 		    </div>
@@ -222,7 +280,11 @@ if($days > 180){
 <?php if ($this->options->articlemid): ?>
 <!--文章中广告-->
 <div class="puock-text p-block t-md ad-page-content-bottom"><?php $this->options->articlemid(); ?></div>
-<?php endif;$this->related(4)->to($relatedPosts); if ($relatedPosts->have()):?>
+<?php endif;
+$pkRecommendNum = max(1, min(16, (int)puock_opt_str('page_b_recommend_num', '4')));
+if (puock_opt_bool('page_b_recommend', true)):
+    $this->related($pkRecommendNum)->to($relatedPosts);
+    if ($relatedPosts->have()):?>
 <!--相关文章-->
     <div class="p-block pb-0">
         <div class="row puock-text post-relevant"> 
@@ -242,7 +304,7 @@ if($days > 180){
             <?php endwhile; ?>	
         </div>
     </div>
-<?php endif; ?>
+<?php endif; endif; ?>
 <!--上一篇与下一篇-->
 <div class="p-block p-lf-15">
     <div class="row text-center pd-links single-next-or-pre t-md">
@@ -260,8 +322,8 @@ if($days > 180){
                 ->limit(1));
 
             if ($prev):
-                // 生成正确链接（兼容伪静态和自定义固定链接）
-                $prevUrl = Typecho_Router::url('post', $prev, $this->options->index);
+                // 生成正确链接（兼容伪静态与多级分类自定义固定链接）
+                $prevUrl = function_exists('puock_build_post_permalink') ? puock_build_post_permalink($prev) : Typecho_Router::url('post', $prev, $this->options->index);
                 $safePrevTitle = htmlspecialchars((string)$prev['title'], ENT_QUOTES, 'UTF-8');
                 $safePrevUrl = htmlspecialchars((string)$prevUrl, ENT_QUOTES, 'UTF-8');
             ?>
@@ -294,8 +356,8 @@ if($days > 180){
                 ->limit(1));
 
             if ($next):
-                // 生成正确链接（兼容伪静态和自定义固定链接）
-                $nextUrl = Typecho_Router::url('post', $next, $this->options->index);
+                // 生成正确链接（兼容伪静态与多级分类自定义固定链接）
+                $nextUrl = function_exists('puock_build_post_permalink') ? puock_build_post_permalink($next) : Typecho_Router::url('post', $next, $this->options->index);
                 $safeNextTitle = htmlspecialchars((string)$next['title'], ENT_QUOTES, 'UTF-8');
                 $safeNextUrl = htmlspecialchars((string)$nextUrl, ENT_QUOTES, 'UTF-8');
             ?>
@@ -317,9 +379,13 @@ if($days > 180){
     </div>
 </div>
 <!--评论上方--> 
-<?php $this->need('comments.php');if ($this->options->articlefoot): ?>
+<?php if (!$pkCommentClosed): $this->need('comments.php'); endif;
+if ($this->options->articlefoot): ?>
 <!--文章底部广告-->
 <div class="puock-text p-block t-md ad-comment-top"><?php $this->options->articlefoot(); ?></div> 
 <?php endif; ?>
 </div>
-<?php if ($this->options->showsidebar): $this->need('sidebar.php');endif;$this->need('footer.php'); ?>
+<?php if ($pkShowPostSidebar): $this->need('sidebar.php'); endif; ?>
+</div>
+</div>
+<?php $this->need('footer.php'); ?>

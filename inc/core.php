@@ -261,3 +261,221 @@ function getPostThumb($content, $cid, $fields = null, $w = 400, $h = 300, $zc = 
 
     return $src;
 }
+
+/**
+ * 读取主题字符串配置（兼容旧版未保存新配置项时的默认值）
+ */
+function puock_opt_str(string $key, string $default = ''): string
+{
+    try {
+        $opts = Helper::options();
+        $val = $opts->{$key};
+        if ($val === null) {
+            return $default;
+        }
+        $str = (string)$val;
+        return $str === '' ? $default : $str;
+    } catch (Throwable $e) {
+        return $default;
+    }
+}
+
+/**
+ * 读取主题开关配置（'1' / '0'，未配置时返回默认值）
+ */
+function puock_opt_bool(string $key, bool $default = false): bool
+{
+    try {
+        $opts = Helper::options();
+        $val = $opts->{$key};
+        if ($val === null || $val === '') {
+            return $default;
+        }
+        $s = strtolower(trim((string)$val));
+        if (in_array($s, ['1', 'true', 'yes', 'on'], true)) {
+            return true;
+        }
+        if (in_array($s, ['0', 'false', 'no', 'off'], true)) {
+            return false;
+        }
+        return $default;
+    } catch (Throwable $e) {
+        return $default;
+    }
+}
+
+/**
+ * 默认主题模式（auto / light / dark）
+ */
+function puock_get_theme_mode(): string
+{
+    $mode = strtolower(trim(puock_opt_str('theme_mode', 'auto')));
+    return in_array($mode, ['auto', 'light', 'dark'], true) ? $mode : 'auto';
+}
+
+/**
+ * 暗黑模式配色方案（blueblack / bootstrap）
+ */
+function puock_get_dark_palette(): string
+{
+    $palette = strtolower(trim(puock_opt_str('theme_dark_palette', 'blueblack')));
+    return in_array($palette, ['blueblack', 'bootstrap'], true) ? $palette : 'blueblack';
+}
+
+/**
+ * 网站最大宽度（px，320 - 2560，默认 1240）
+ */
+function puock_get_site_max_width(): int
+{
+    $w = (int)puock_opt_str('site_max_width', '1240');
+    if ($w < 320 || $w > 2560) {
+        return 1240;
+    }
+    return $w;
+}
+
+/**
+ * 全站区块不透明度（10 - 100，默认 100）
+ */
+function puock_get_block_opacity(): int
+{
+    $val = (int)puock_opt_str('block_not_tran', '100');
+    if ($val < 10 || $val > 100) {
+        return 100;
+    }
+    return $val;
+}
+
+/**
+ * 模块入场动画类名（受 page_animate 开关控制）
+ */
+function puock_box_anim_class(string $classes): string
+{
+    return puock_opt_bool('page_animate', true) ? $classes : '';
+}
+
+/**
+ * 正文容器类名（受 post_content_indent 与 page_link_before_icon 控制）
+ */
+function puock_entry_content_class(string $extra = ''): string
+{
+    $classes = ['entry-content'];
+    if (puock_opt_bool('page_link_before_icon', true)) {
+        $classes[] = 'show-link-icon';
+    }
+    if (puock_opt_bool('post_content_indent', false)) {
+        $classes[] = 'post-content-indent';
+    }
+    $extra = trim($extra);
+    if ($extra !== '') {
+        $classes[] = $extra;
+    }
+    return implode(' ', $classes);
+}
+
+/**
+ * 判断当前页面是否应显示侧边栏（综合全局 showsidebar、keep_single_sidebar 与单篇 hide_side 字段）
+ */
+function puock_show_sidebar_for($archive = null): bool
+{
+    $globalShow = puock_opt_bool('showsidebar', false);
+    $isSingle = is_object($archive) && method_exists($archive, 'is') && ($archive->is('post') || $archive->is('page'));
+    $isPost = is_object($archive) && method_exists($archive, 'is') && $archive->is('post');
+
+    if ($isSingle) {
+        $fields = puock_get_item_fields($archive);
+        if (is_object($fields) && (string)($fields->hide_side ?? '0') === '1') {
+            return false;
+        }
+    }
+
+    if ($globalShow) {
+        return true;
+    }
+
+    if ($isPost && puock_opt_bool('keep_single_sidebar', false)) {
+        return true;
+    }
+
+    return false;
+}
+
+/**
+ * 判断全站评论是否已通过主题设置关闭
+ */
+function puock_is_comment_closed_globally(): bool
+{
+    return puock_opt_bool('close_post_comment', false);
+}
+
+/**
+ * 判断是否隐藏文章浏览量
+ */
+function puock_hide_post_views(): bool
+{
+    return puock_opt_bool('hide_post_views', false);
+}
+
+/**
+ * 判断当前是否启用前台用户中心
+ */
+function puock_is_user_center_enabled(): bool
+{
+    return puock_opt_bool('open_user_center', true);
+}
+
+/**
+ * 获取前台用户中心 URL（未启用时回退到 Typecho 后台个人设置页）
+ */
+function puock_get_user_center_url(string $tab = 'profile'): string
+{
+    $tab = strtolower(trim($tab));
+    if (!in_array($tab, ['profile', 'security', 'posts', 'comments'], true)) {
+        $tab = 'profile';
+    }
+
+    try {
+        $options = Helper::options();
+        if (!puock_is_user_center_enabled()) {
+            return (string)$options->adminUrl('profile.php');
+        }
+
+        $routeReady = false;
+        if (class_exists('Typecho\\Router')) {
+            try {
+                $routeReady = Typecho\Router::get('puock_uc') !== null;
+            } catch (Throwable $e) {
+                $routeReady = false;
+            }
+        }
+
+        if ($routeReady && function_exists('get_correct_url')) {
+            return (string)get_correct_url('/uc/' . $tab);
+        }
+
+        $siteUrl = rtrim((string)$options->siteUrl, '/') . '/';
+        return $siteUrl . '?uc=' . rawurlencode($tab);
+    } catch (Throwable $e) {
+        return '/uc/' . $tab;
+    }
+}
+
+/**
+ * 获取当前登录用户的头像 URL
+ */
+function puock_get_current_user_avatar($user = null, int $size = 64): string
+{
+    try {
+        if (!is_object($user)) {
+            $user = Typecho_Widget::widget('Widget_User');
+        }
+        $mail = (is_object($user) && $user->hasLogin()) ? (string)($user->mail ?? '') : '';
+        if (function_exists('puock_resolve_avatar_url')) {
+            return puock_resolve_avatar_url($mail, $size, 'identicon');
+        }
+        $cnavatar = puock_opt_str('cnavatar', 'https://cravatar.cn/avatar/');
+        return rtrim($cnavatar, '/') . '/' . md5(strtolower(trim($mail))) . '?s=' . max(16, $size) . '&d=identicon';
+    } catch (Throwable $e) {
+        return '';
+    }
+}

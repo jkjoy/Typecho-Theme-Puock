@@ -16,6 +16,7 @@ class Puock {
         params: {
             home: null,
             use_post_menu: false,
+            use_post_menu_open: false,
             is_single: false,
             is_pjax: false,
             vd_comment: false,
@@ -24,10 +25,15 @@ class Puock {
             main_lazy_img: false,
             link_blank_open: false,
             async_view_id: null,
+            theme_mode: 'auto',
             mode_switch: false,
             async_view_generate_time: null,
             off_img_viewer:false,
-            off_code_highlighting:false
+            off_code_highlighting:false,
+            mobile_sidebar_enable: false,
+            cn_sc_tc_toggle: false,
+            cn_sc_tc_default: 'sc',
+            vd_comment_need_chinese: false
         },
         comment: {
             loading: false,
@@ -71,7 +77,23 @@ class Puock {
             }
         });
         $(document).on("click", ".colorMode", () => {
+            if (this.data.params.mode_switch === false) return;
             this.modeChange(null, true);
+        });
+        $(document).on("click", ".sc-tc-toggle", () => {
+            this.toggleScTc();
+        });
+        $(document).on("click", ".pk-uc-logout", (e) => {
+            const href = $(this.ct(e)).attr("href");
+            if (!href) return;
+            e.preventDefault();
+            if (typeof layer !== "undefined" && typeof layer.confirm === "function") {
+                layer.confirm("确认注销当前登录吗？", {title: "提示", btn: ["确定", "取消"]}, () => {
+                    window.location.href = href;
+                });
+            } else if (window.confirm("确认注销当前登录吗？")) {
+                window.location.href = href;
+            }
         });
 
         if (this.data.params.is_pjax) {
@@ -83,7 +105,9 @@ class Puock {
         this.eventShareStart()
         this.modeInit();
         this.registerMobileMenu()
+        this.registerMobileSidebar()
         this.registerModeChangeEvent()
+        this.initReadProgressListener()
         this.eventCommentPageChangeEvent()
         this.eventCommentPreSubmit()
         this.eventSendPostLike()
@@ -122,6 +146,7 @@ class Puock {
             link.click();
         }
         InstantClick.on('change', (e) => {
+            this.closeMobileDrawers();
             this.loadParams();
             this.pageChangeInit()
         })
@@ -920,12 +945,20 @@ class Puock {
         this.data.params = puock_metas;
     }
 
+    initReadProgressListener() {
+        if (this.data.instance.readProgressBound) return;
+        this.data.instance.readProgressBound = true;
+        document.addEventListener('scroll', () => {
+            this.initReadProgress();
+        }, { passive: true });
+    }
+
     initReadProgress() {
         const readProgress = $("#page-read-progress .progress-bar");
-        document.addEventListener('scroll', () => {
-            const a = window.scrollY / (document.documentElement.scrollHeight - window.innerHeight) * 100;
-            readProgress.attr("style", "width:" + a.toFixed(0) + "%");
-        });
+        if (!readProgress.length) return;
+        const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+        const pct = maxScroll > 0 ? Math.max(0, Math.min(100, (window.scrollY / maxScroll) * 100)) : 0;
+        readProgress.attr("style", "width:" + pct.toFixed(0) + "%");
     }
 
     tooltipInit(el = $("[data-bs-toggle=\"tooltip\"]")) {
@@ -939,6 +972,7 @@ class Puock {
     pageChangeInit() {
         this.initReadProgress()
         this.modeInit();
+        this.scTcInit();
         this.loadCommentInfo();
         this.katexParse();
         this.initCodeHighlight();
@@ -1157,6 +1191,14 @@ class Puock {
                 menuContainer.appendChild(rootUl);
             }
             $(".post-menus-box").show();
+            if (this.data.params.use_post_menu_open && this.data.pc) {
+                const menuContainer = $("#post-menus");
+                const menuButton = $("#post-menu-state");
+                if (menuContainer.length && menuButton.length && !menuButton.hasClass("data-open")) {
+                    menuContainer.addClass("show");
+                    menuButton.addClass("data-open");
+                }
+            }
         }
     }
 
@@ -1218,6 +1260,88 @@ class Puock {
         this.localstorageToggle("comment_url", $("#comment_url").val());
     }
 
+    toggleScTc() {
+        if (!this.data.params.cn_sc_tc_toggle || typeof window.OpenCC === 'undefined') return;
+        const fallback = this.data.params.cn_sc_tc_default || 'sc';
+        const current = Cookies.get('pk_lang') || fallback;
+        const target = current === 'tc' ? 'sc' : 'tc';
+        Cookies.set('pk_lang', target, {expires: 365, path: '/'});
+        this.applyScTc(target);
+        this.toast(target === 'tc' ? '已切換為繁體中文' : '已切换为简体中文', TYPE_INFO, {duration: 1500});
+    }
+
+    ensureScTcHandler(reset = false) {
+        if ((!this.data.params.cn_sc_tc_toggle && this.data.params.cn_sc_tc_default !== 'tc') || typeof window.OpenCC === 'undefined') return null;
+        if (reset || !this.data.instance.scTcHandler) {
+            const root = document.documentElement;
+            root.lang = 'zh-CN';
+            // 保护代码块与明确排除节点不被简繁转换破坏
+            document.querySelectorAll('pre, code, [data-no-sc-tc]').forEach((el) => {
+                if (!el.getAttribute('lang')) {
+                    el.setAttribute('lang', 'und');
+                }
+            });
+            this.data.instance.scTcHandler = window.OpenCC.HTMLConverter(
+                window.OpenCC.Converter({from: 'cn', to: 'tw'}),
+                root,
+                'zh-CN',
+                'zh-TW'
+            );
+        }
+        return this.data.instance.scTcHandler;
+    }
+
+    applyScTc(target) {
+        if ((!this.data.params.cn_sc_tc_toggle && this.data.params.cn_sc_tc_default !== 'tc') || typeof window.OpenCC === 'undefined') return;
+        const handler = this.ensureScTcHandler();
+        if (!handler) return;
+        if (target === 'tc') {
+            handler.convert();
+        } else if (typeof handler.restore === 'function') {
+            handler.restore();
+        }
+        this.updateScTcToggle(target);
+    }
+
+    scTcInit() {
+        if ((!this.data.params.cn_sc_tc_toggle && this.data.params.cn_sc_tc_default !== 'tc') || typeof window.OpenCC === 'undefined') return;
+        this.ensureScTcHandler(true);
+        const target = Cookies.get('pk_lang') || this.data.params.cn_sc_tc_default || 'sc';
+        this.applyScTc(target);
+    }
+
+    convertDynamicNodeScTc(rootEl) {
+        if (!rootEl || typeof window.OpenCC === 'undefined') return;
+        const target = Cookies.get('pk_lang') || this.data.params.cn_sc_tc_default || 'sc';
+        if (target !== 'tc') return;
+        try {
+            rootEl.querySelectorAll('pre, code, [data-no-sc-tc]').forEach((el) => {
+                if (!el.getAttribute('lang')) el.setAttribute('lang', 'und');
+            });
+            if (!rootEl.getAttribute('lang')) rootEl.setAttribute('lang', 'zh-CN');
+            const h = window.OpenCC.HTMLConverter(
+                window.OpenCC.Converter({from: 'cn', to: 'tw'}),
+                rootEl,
+                'zh-CN',
+                'zh-TW'
+            );
+            h.convert();
+        } catch (e) {}
+    }
+
+    updateScTcToggle(target) {
+        const title = target === 'tc' ? '切换为简体' : '切换为繁体';
+        $('.sc-tc-toggle').each((_, el) => {
+            $(el).attr('title', title).attr('data-bs-original-title', title).attr('aria-label', title);
+            if (window.bootstrap && window.bootstrap.Tooltip) {
+                const inst = window.bootstrap.Tooltip.getInstance(el);
+                if (inst && typeof inst.setContent === 'function') {
+                    inst.setContent({'.tooltip-inner': title});
+                }
+            }
+        });
+    }
+
     modeInit() {
         this.modeChange();
     }
@@ -1227,25 +1351,28 @@ class Puock {
         if (typeof (toLight) === "string") {
             toLight = toLight === 'true';
         }
-        let mode = Cookies.get('mode') || 'auto'
+        const defaultMode = this.data.params.theme_mode || 'auto';
+        let mode = this.data.params.mode_switch === false ? defaultMode : (Cookies.get('mode') || defaultMode);
+        if (mode !== 'light' && mode !== 'dark' && mode !== 'auto') {
+            mode = 'auto';
+        }
         if (toLight === null) {
-            toLight = mode==='light';
-            if(mode==='auto'){
-                toLight = !window.matchMedia('(prefers-color-scheme:dark)').matches
+            toLight = mode === 'light';
+            if (mode === 'auto') {
+                toLight = !window.matchMedia('(prefers-color-scheme:dark)').matches;
             }
         }
         if (isSwitch) {
-            if(mode==='light'){
-                mode = 'dark'
+            if (mode === 'light') {
+                mode = 'dark';
                 toLight = false;
-            }else if(mode==='dark'){
-                mode = 'auto'
+            } else if (mode === 'dark') {
+                mode = 'auto';
                 toLight = !window.matchMedia('(prefers-color-scheme:dark)').matches;
-            }else{
-                mode = 'light'
+            } else {
+                mode = 'light';
                 toLight = true;
             }
-            console.log(mode, toLight)
         }
         let dn = 'd-none';
         if (toLight) {
@@ -1265,33 +1392,37 @@ class Puock {
             }
             if (target) {
                 target.removeClass("fa-sun").removeClass("fa-moon").removeClass('fa-circle-half-stroke')
-                    .addClass(mode==='auto' ? 'fa-circle-half-stroke' : (mode==='light' ? "fa-sun" : "fa-moon"));
+                    .addClass(mode === 'auto' ? 'fa-circle-half-stroke' : (mode === 'light' ? "fa-sun" : "fa-moon"));
             }
-        })
-        body.removeClass(this.data.tag + "-auto")
+        });
+        body.removeClass(this.data.tag + "-auto");
         body.removeClass(toLight ? this.data.tag + "-dark" : this.data.tag + "-light");
         body.addClass(toLight ? this.data.tag + "-light" : this.data.tag + "-dark");
-        // this.localstorageToggle('light', toLight)
-        Cookies.set('mode', mode)
+        document.documentElement.setAttribute('data-bs-theme', toLight ? 'light' : 'dark');
+        if (this.data.params.mode_switch !== false) {
+            Cookies.set('mode', mode, {expires: 365, path: '/'});
+        }
     }
 
     modeChangeListener() {
-        if(Cookies.get('mode')==='auto'){
+        const defaultMode = this.data.params.theme_mode || 'auto';
+        const mode = this.data.params.mode_switch === false ? defaultMode : (Cookies.get('mode') || defaultMode);
+        if (mode === 'auto') {
             this.modeChange(!window.matchMedia('(prefers-color-scheme:dark)').matches);
         }
     }
 
     registerModeChangeEvent() {
-        if (this.data.params.mode_switch) {
+        try {
+            window.matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => {
+                this.modeChangeListener()
+            });
+        } catch (ex) {
             try {
-                window.matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => {
-                    this.modeChangeListener()
-                });
-            } catch (ex) {
                 window.matchMedia('(prefers-color-scheme:dark)').addListener(() => {
                     this.modeChangeListener()
                 });
-            }
+            } catch (e2) {}
         }
     }
 
@@ -1302,18 +1433,111 @@ class Puock {
         infoToast.modal('show');
     }
 
-    registerMobileMenu() {
-        const fn = (s) => {
-            if (typeof (s) !== 'string') {
-                s = 'Out'
-            }
-            $("#mobile-menu").attr("class", "animated fade" + s + "Left");
-            $("#mobile-menu-backdrop").attr("class", "modal-backdrop animated fade" + s + "Right");
+    closeMobileDrawers() {
+        const mobileMenu = $("#mobile-menu");
+        const mobileBackdrop = $("#mobile-menu-backdrop");
+        if (mobileMenu.length) {
+            mobileMenu.addClass("d-none").removeClass("animated fadeInLeft fadeOutLeft");
         }
-        $(document).on("click", "#mobile-menu-backdrop", fn);
-        $(document).on("click", ".mobile-menu-close", fn);
-        $(document).on("click", ".mobile-menu-s", () => {
-            fn('In');
+        if (mobileBackdrop.length) {
+            mobileBackdrop.addClass("d-none").removeClass("animated fadeInRight fadeOutRight");
+        }
+        const sidebar = $("#mobile-sidebar");
+        const overlay = $("#mobile-sidebar-overlay");
+        const toggleBtn = $("#mobile-sidebar-toggle");
+        if (sidebar.length) {
+            sidebar.removeClass("active").attr("aria-hidden", "true");
+        }
+        if (overlay.length) {
+            overlay.removeClass("active");
+        }
+        if (toggleBtn.length) {
+            toggleBtn.removeClass("active");
+        }
+        $("body").removeClass("pk-drawer-open");
+    }
+
+    registerMobileMenu() {
+        let closeTimer = null;
+        const openMenu = () => {
+            this.closeMobileDrawers();
+            if (closeTimer) {
+                clearTimeout(closeTimer);
+                closeTimer = null;
+            }
+            $("#mobile-menu").attr("class", "animated fadeInLeft");
+            $("#mobile-menu-backdrop").attr("class", "modal-backdrop animated fadeInRight");
+            $("body").addClass("pk-drawer-open");
+        };
+        const closeMenu = () => {
+            const menu = $("#mobile-menu");
+            const backdrop = $("#mobile-menu-backdrop");
+            if (!menu.length || menu.hasClass("d-none")) return;
+            menu.attr("class", "animated fadeOutLeft");
+            backdrop.attr("class", "modal-backdrop animated fadeOutRight");
+            $("body").removeClass("pk-drawer-open");
+            if (closeTimer) clearTimeout(closeTimer);
+            closeTimer = setTimeout(() => {
+                menu.addClass("d-none");
+                backdrop.addClass("d-none");
+            }, 300);
+        };
+        $(document).on("click", "#mobile-menu-backdrop", closeMenu);
+        $(document).on("click", ".mobile-menu-close", closeMenu);
+        $(document).on("click", ".mobile-menu-s", openMenu);
+        $(document).on("click", "#mobile-menu a[href]", (e) => {
+            const href = (e.currentTarget.getAttribute("href") || "").trim();
+            if (href && href !== "#" && !href.startsWith("#") && !/^javascript:/i.test(href)) {
+                closeMenu();
+            }
+        });
+    }
+
+    registerMobileSidebar() {
+        const openSidebar = () => {
+            const sidebar = $("#mobile-sidebar");
+            const overlay = $("#mobile-sidebar-overlay");
+            const toggleBtn = $("#mobile-sidebar-toggle");
+            if (!sidebar.length) return;
+            // 关闭左侧导航抽屉
+            $("#mobile-menu").addClass("d-none");
+            $("#mobile-menu-backdrop").addClass("d-none");
+            sidebar.addClass("active").attr("aria-hidden", "false");
+            overlay.addClass("active");
+            toggleBtn.addClass("active");
+            $("body").addClass("pk-drawer-open");
+            this.lazyLoadInit(sidebar);
+        };
+        const closeSidebar = () => {
+            const sidebar = $("#mobile-sidebar");
+            const overlay = $("#mobile-sidebar-overlay");
+            const toggleBtn = $("#mobile-sidebar-toggle");
+            if (!sidebar.length) return;
+            sidebar.removeClass("active").attr("aria-hidden", "true");
+            overlay.removeClass("active");
+            toggleBtn.removeClass("active");
+            $("body").removeClass("pk-drawer-open");
+        };
+        const toggleSidebar = () => {
+            if ($("#mobile-sidebar").hasClass("active")) {
+                closeSidebar();
+            } else {
+                openSidebar();
+            }
+        };
+        $(document).on("click", "#mobile-sidebar-toggle", toggleSidebar);
+        $(document).on("click", "#mobile-sidebar-close", closeSidebar);
+        $(document).on("click", "#mobile-sidebar-overlay", closeSidebar);
+        $(document).on("keydown", "#mobile-sidebar-toggle, #mobile-sidebar-close", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                $(e.currentTarget).trigger("click");
+            }
+        });
+        $(document).on("keydown", (e) => {
+            if (e.key === "Escape") {
+                this.closeMobileDrawers();
+            }
         });
     }
 
@@ -1390,8 +1614,13 @@ class Puock {
                 this.toast('评论信息不能为空', TYPE_WARNING);
                 return;
             }
-            if ($.trim($("#comment").val()) === '') {
+            const commentContent = $.trim($("#comment").val());
+            if (commentContent === '') {
                 this.toast('评论内容不能为空', TYPE_WARNING);
+                return;
+            }
+            if (this.data.params.vd_comment_need_chinese && !/[\u4e00-\u9fff\u3400-\u4dbf]/.test(commentContent)) {
+                this.toast('您的评论必须包含至少一个中文字符', TYPE_WARNING);
                 return;
             }
             if (this.data.params.vd_comment) {
@@ -1663,6 +1892,7 @@ class Puock {
                         });
                         const $added = $(added);
                         $added.fadeIn(220);
+                        added.forEach((node) => this.convertDynamicNodeScTc(node));
                         this.lazyLoadInit($added);
                         this.tooltipInit($added.find('[data-bs-toggle="tooltip"]'));
                         this.rippleInit();

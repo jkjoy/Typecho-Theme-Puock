@@ -2342,7 +2342,7 @@ function parse_shortcodes($content, $widget = null) {
     if (class_exists('VideoParser')) {
         $content = VideoParser::parseContent($content);
     }
-    if (function_exists('puock_rewrite_external_links_to_go')) {
+    if ((!function_exists('puock_opt_bool') || puock_opt_bool('link_go_page', true)) && function_exists('puock_rewrite_external_links_to_go')) {
         $content = puock_rewrite_external_links_to_go($content);
     }
     return $content;

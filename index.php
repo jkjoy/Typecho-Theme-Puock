@@ -5,7 +5,7 @@
  * 主题文档：https://www.imsun.org/puock-docs/
  * @package  Puock  
  * @author 老孙博客
- * @version 1.5.6
+ * @version 1.5.7
  * @link http://www.imsun.org
  */
 

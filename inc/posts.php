@@ -1027,6 +1027,18 @@ function puock_render_post_item_html(array $post, bool $isListMode, string $card
     $dateEsc = htmlspecialchars((string)$post['date'], ENT_QUOTES, 'UTF-8');
     $views = (int)$post['views'];
     $commentsNum = (int)$post['commentsNum'];
+    $hideViews = function_exists('puock_hide_post_views') && puock_hide_post_views();
+    $hideComments = function_exists('puock_is_comment_closed_globally') && puock_is_comment_closed_globally();
+
+    $listMetaViews = $hideViews
+        ? ''
+        : '<span class="mr-2"><i class="fa-regular fa-eye mr-1"></i><span class="view">浏览：' . $views . '</span><span class="t-sm d-none d-sm-inline-block">次阅读</span></span>';
+    $cardMetaViews = $hideViews
+        ? ''
+        : '<span class="mr-2"><i class="fa-regular fa-eye mr-1"></i><span class="view">浏览：' . $views . '</span><span class="t-sm d-none d-sm-inline-block">次</span></span>';
+    $metaComments = $hideComments
+        ? ''
+        : '<a class="c-sub-a" href="' . $permalinkEsc . '#comments"><i class="fa-regular fa-comment mr-1"></i>' . $commentsNum . '<span class="t-sm d-none d-sm-inline-block">个评论</span></a>';
 
     $catStickyBadge = !empty($post['isCategorySticky'])
         ? '<span class="badge bg-warning text-dark"><i class="fa fa-thumbtack"></i>分类置顶</span>'
@@ -1063,8 +1075,8 @@ function puock_render_post_item_html(array $post, bool $isListMode, string $card
             . '</div>'
             . '<div class="info-footer w-100">'
             . '<div><span class="t-sm c-sub">'
-            . '<span class="mr-2"><i class="fa-regular fa-eye mr-1"></i><span class="view">浏览：' . $views . '</span><span class="t-sm d-none d-sm-inline-block">次阅读</span></span>'
-            . '<a class="c-sub-a" href="' . $permalinkEsc . '#comments"><i class="fa-regular fa-comment mr-1"></i>' . $commentsNum . '<span class="t-sm d-none d-sm-inline-block">个评论</span></a>'
+            . $listMetaViews
+            . $metaComments
             . '</span></div>'
             . '<div>'
             . $catMobileHtml
@@ -1096,8 +1108,8 @@ function puock_render_post_item_html(array $post, bool $isListMode, string $card
         . '<div class="info-meta c-sub"><div class="text-2line">' . $excerptEsc . '</div></div>'
         . '<div class="info-footer w-100">'
         . '<div><span class="t-sm c-sub">'
-        . '<span class="mr-2"><i class="fa-regular fa-eye mr-1"></i><span class="view">浏览：' . $views . '</span><span class="t-sm d-none d-sm-inline-block">次</span></span>'
-        . '<a class="c-sub-a" href="' . $permalinkEsc . '#comments"><i class="fa-regular fa-comment mr-1"></i> ' . $commentsNum . '<span class="t-sm d-none d-sm-inline-block">个评论</span></a>'
+        . $cardMetaViews
+        . $metaComments
         . '</span></div>'
         . '<div>'
         . $catMobileHtml

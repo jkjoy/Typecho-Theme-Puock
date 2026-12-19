@@ -16,6 +16,7 @@ require_once __DIR__ . '/inc/comments.php';
 require_once __DIR__ . '/inc/widgets.php';
 require_once __DIR__ . '/inc/helpers.php';
 require_once __DIR__ . '/inc/posts.php';
+require_once __DIR__ . '/inc/user-center.php';
 require_once __DIR__ . '/inc/ajax.php';
 require_once __DIR__ . '/inc/video.php';
 require_once __DIR__ . '/inc/backup.php';

@@ -82,10 +82,13 @@ function friendly_date($timestamp) {
 function themeInit($archive)
 {
     puock_sync_go_route();
+    if (function_exists('puock_sync_uc_route')) {
+        puock_sync_uc_route();
+    }
 
-    // 站外链接跳转提醒
-    // - /go/<token>
-    // - /index.php/go/<token>
+    // 站外链接跳转提醒与前台用户中心路由拦截
+    // - /go/<token> 或 /?goto=<token>
+    // - /uc[/<tab>] 或 /?uc=<tab>
     $requestUri = (string)($_SERVER['REQUEST_URI'] ?? '');
     $requestPath = (string)(parse_url($requestUri, PHP_URL_PATH) ?: '');
     $sitePath = (string)(parse_url((string)Helper::options()->siteUrl, PHP_URL_PATH) ?: '');
@@ -108,6 +111,24 @@ function themeInit($archive)
         $GLOBALS['puock_goto_title'] = '即将离开本站';
         puock_handle_goto_request($archive, null);
         exit;
+    }
+
+    if (preg_match('#^/(?:index\\.php/)?uc(?:/([A-Za-z0-9_-]+))?(?:/)?$#', $requestPath, $ucm)) {
+        if (function_exists('puock_handle_user_center_request')) {
+            puock_handle_user_center_request($archive, (string)($ucm[1] ?? 'profile'));
+            exit;
+        }
+    }
+
+    if (isset($_GET['uc']) && $_GET['uc'] !== '') {
+        if (function_exists('puock_handle_user_center_request')) {
+            $ucTab = (string)$_GET['uc'];
+            if ($ucTab === '1') {
+                $ucTab = 'profile';
+            }
+            puock_handle_user_center_request($archive, $ucTab);
+            exit;
+        }
     }
 
     Helper::options()->commentsMaxNestingLevels = 999;
@@ -154,8 +175,14 @@ function themeInit($archive)
         Typecho_Plugin::factory('Widget_Abstract_Contents')->contentEx = 'puock_filter_external_links_to_go';
         Typecho_Plugin::factory('Widget_Abstract_Contents')->excerpt_99 = 'puock_filter_excerpt_pre_more';
         Typecho_Plugin::factory('Widget_Abstract_Contents')->excerptEx = 'puock_filter_excerpt_safe';
-        Typecho_Plugin::factory('Widget_Abstract_Comments')->contentEx = 'puock_filter_external_links_to_go';
-        if (function_exists('puock_on_finish_comment')) {
+        Typecho_Plugin::factory('Widget_Abstract_Comments')->contentEx = 'puock_filter_comment_content_ex';
+        Typecho_Plugin::factory('Widget_Abstract_Comments')->excerptEx = 'puock_filter_comment_excerpt_ex';
+        if (function_exists('puock_on_before_comment')) {
+            Typecho_Plugin::factory('Widget_Feedback')->comment = 'puock_on_before_comment';
+        }
+        if (function_exists('puock_on_finish_comment_all')) {
+            Typecho_Plugin::factory('Widget_Feedback')->finishComment = 'puock_on_finish_comment_all';
+        } elseif (function_exists('puock_on_finish_comment')) {
             Typecho_Plugin::factory('Widget_Feedback')->finishComment = 'puock_on_finish_comment';
         }
         // 搜索页与 RSS 搜索聚合均需过滤仅命中隐藏短代码的文章，防止通过 /feed/search/ 侧信道探测
@@ -494,7 +521,10 @@ function puock_filter_external_links_to_go($content, $widget, $lastResult)
     if ($isFeed && function_exists('puock_strip_hidden_shortcodes')) {
         $content = puock_strip_hidden_shortcodes((string)$content, '<p>（此处包含隐藏内容，请访问原文查看）</p>');
     }
-    return puock_rewrite_external_links_to_go($content);
+    if (!function_exists('puock_opt_bool') || puock_opt_bool('link_go_page', true)) {
+        return puock_rewrite_external_links_to_go($content);
+    }
+    return (string)$content;
 }
 
 /**
@@ -539,7 +569,10 @@ function puock_filter_excerpt_safe($content, $widget, $lastResult)
     } elseif (function_exists('puock_strip_reply_shortcode')) {
         $content = puock_strip_reply_shortcode((string)$content);
     }
-    return puock_rewrite_external_links_to_go($content);
+    if (!function_exists('puock_opt_bool') || puock_opt_bool('link_go_page', true)) {
+        return puock_rewrite_external_links_to_go($content);
+    }
+    return (string)$content;
 }
 
 function puock_handle_goto_request($archive, $tokenFromPath = null)
@@ -664,6 +697,9 @@ function themeConfigHandle($settings, $isInit)
     }
 
     puock_sync_go_route();
+    if (function_exists('puock_sync_uc_route')) {
+        puock_sync_uc_route();
+    }
 }
 
 /**
@@ -1037,7 +1073,7 @@ function puock_moment_content_to_html($text)
     if (function_exists('parse_smiley_shortcode')) {
         $html = parse_smiley_shortcode($html);
     }
-    if (function_exists('puock_rewrite_external_links_to_go')) {
+    if ((!function_exists('puock_opt_bool') || puock_opt_bool('link_go_page', true)) && function_exists('puock_rewrite_external_links_to_go')) {
         $html = puock_rewrite_external_links_to_go($html);
     }
 
@@ -1045,13 +1081,75 @@ function puock_moment_content_to_html($text)
 }
 
 /**
- * 读取指定独立页面下的博主评论作为瞬间列表
+ * 按分类（sort）对友情链接进行分组（用于友情链接独立页，对齐原版 Puock）
+ *
+ * @param string $sortFilterRaw 可选，逗号或 | 分隔的分类名列表；留空展示全部分类
+ * @param string $defaultGroupName 未填分类的友链归属分组名
+ * @param int $size 头像尺寸
+ * @return array<int, array{id: string, name: string, links: array}>
  */
-function puock_fetch_comment_moments($cid, $limit = 5, $page = 1)
+function puock_get_grouped_friend_links(string $sortFilterRaw = '', string $defaultGroupName = '友情链接', int $size = 64): array
+{
+    $all = puock_get_friend_links(null, 0, $size);
+    if (empty($all)) {
+        return [];
+    }
+
+    $filterList = [];
+    $sortFilterRaw = trim($sortFilterRaw);
+    if ($sortFilterRaw !== '') {
+        $tokens = preg_split('/[,|，\s]+/u', $sortFilterRaw, -1, PREG_SPLIT_NO_EMPTY);
+        if (is_array($tokens)) {
+            foreach ($tokens as $t) {
+                $t = trim((string)$t);
+                if ($t !== '') {
+                    $filterList[] = $t;
+                }
+            }
+        }
+    }
+
+    $buckets = [];
+    foreach ($all as $link) {
+        $rawSort = trim((string)($link['sort'] ?? ''));
+        $groupKey = $rawSort !== '' ? strtolower($rawSort) : '__default__';
+        $groupName = $rawSort !== '' ? $rawSort : ($defaultGroupName !== '' ? $defaultGroupName : '友情链接');
+
+        if (!isset($buckets[$groupKey])) {
+            $buckets[$groupKey] = [
+                'id'    => substr(md5($groupKey), 0, 8),
+                'name'  => $groupName,
+                'links' => [],
+            ];
+        }
+        $buckets[$groupKey]['links'][] = $link;
+    }
+
+    if (!empty($filterList)) {
+        $ordered = [];
+        $seen = [];
+        foreach ($filterList as $f) {
+            $k = strtolower($f);
+            if (isset($buckets[$k]) && !isset($seen[$k])) {
+                $ordered[] = $buckets[$k];
+                $seen[$k] = true;
+            }
+        }
+        return $ordered;
+    }
+
+    return array_values($buckets);
+}
+
+/**
+ * 读取指定独立页面下的博主/编辑/贡献者顶层公开评论作为瞬间列表
+ */
+function puock_fetch_comment_moments($cid, $limit = 10, $page = 1, $ownerId = 0)
 {
     $cid = (int)$cid;
     $limit = max(1, (int)$limit);
     $page = max(1, (int)$page);
+    $ownerId = (int)$ownerId;
     if ($cid <= 0) {
         return ['total' => 0, 'items' => []];
     }
@@ -1059,14 +1157,66 @@ function puock_fetch_comment_moments($cid, $limit = 5, $page = 1)
     try {
         $db = Typecho_Db::get();
 
-        $countRow = $db->fetchObject(
-            $db->select(['COUNT(coid)' => 'num'])
-                ->from('table.comments')
-                ->where('cid = ?', $cid)
+        // 仅允许站点作者/编辑/贡献者（及页面所有者）的顶层公开评论作为瞬间，防止普通关注者刷入时光圈
+        $allowedUids = [];
+        if ($ownerId > 0) {
+            $allowedUids[] = $ownerId;
+        }
+        $staffRows = $db->fetchAll(
+            $db->select('uid', 'name', 'screenName', 'mail', 'group')
+                ->from('table.users')
+                ->where('group IN ?', ['administrator', 'editor', 'contributor'])
+        );
+        $userMap = [];
+        foreach ($staffRows as $u) {
+            $uid = (int)($u['uid'] ?? 0);
+            if ($uid > 0) {
+                $allowedUids[] = $uid;
+                $userMap[$uid] = [
+                    'name' => trim((string)($u['screenName'] ?? '')) !== ''
+                        ? trim((string)$u['screenName'])
+                        : trim((string)($u['name'] ?? '')),
+                    'mail' => trim((string)($u['mail'] ?? '')),
+                ];
+            }
+        }
+        $allowedUids = array_values(array_unique($allowedUids));
+        if (empty($allowedUids)) {
+            return ['total' => 0, 'items' => []];
+        }
+
+        // 排除当前页面下的私密评论（仅取属于本 cid 的私密 coid，避免 Typecho Db\Query 不支持 NOT IN ?）
+        $privateCoids = function_exists('puock_get_private_comment_ids') ? puock_get_private_comment_ids() : [];
+        $pagePrivateCoids = [];
+        if (!empty($privateCoids)) {
+            $privOnPage = $db->fetchAll(
+                $db->select('coid')
+                    ->from('table.comments')
+                    ->where('cid = ?', $cid)
+                    ->where('coid IN ?', array_values($privateCoids))
+            );
+            foreach ($privOnPage as $pr) {
+                $pc = (int)($pr['coid'] ?? 0);
+                if ($pc > 0) {
+                    $pagePrivateCoids[] = $pc;
+                }
+            }
+        }
+
+        $baseWhere = static function ($select) use ($cid, $allowedUids, $pagePrivateCoids) {
+            $select->where('cid = ?', $cid)
                 ->where('status = ?', 'approved')
                 ->where('type = ?', 'comment')
                 ->where('parent = ?', 0)
-                ->where('authorId > ?', 0)
+                ->where('authorId IN ?', $allowedUids);
+            foreach ($pagePrivateCoids as $pc) {
+                $select->where('coid != ?', $pc);
+            }
+            return $select;
+        };
+
+        $countRow = $db->fetchObject(
+            $baseWhere($db->select(['COUNT(coid)' => 'num'])->from('table.comments'))
         );
         $total = $countRow ? (int)$countRow->num : 0;
         if ($total <= 0) {
@@ -1074,13 +1224,7 @@ function puock_fetch_comment_moments($cid, $limit = 5, $page = 1)
         }
 
         $rows = $db->fetchAll(
-            $db->select()
-                ->from('table.comments')
-                ->where('cid = ?', $cid)
-                ->where('status = ?', 'approved')
-                ->where('type = ?', 'comment')
-                ->where('parent = ?', 0)
-                ->where('authorId > ?', 0)
+            $baseWhere($db->select()->from('table.comments'))
                 ->order('created', Typecho_Db::SORT_DESC)
                 ->order('coid', Typecho_Db::SORT_DESC)
                 ->limit($limit)
@@ -1091,22 +1235,20 @@ function puock_fetch_comment_moments($cid, $limit = 5, $page = 1)
             return ['total' => $total, 'items' => []];
         }
 
-        $authorIds = [];
+        $missingUids = [];
         foreach ($rows as $r) {
-            if (!empty($r['authorId'])) {
-                $authorIds[] = (int)$r['authorId'];
+            $uid = (int)($r['authorId'] ?? 0);
+            if ($uid > 0 && !isset($userMap[$uid])) {
+                $missingUids[] = $uid;
             }
         }
-        $authorIds = array_values(array_unique($authorIds));
-
-        $userMap = [];
-        if (!empty($authorIds)) {
-            $users = $db->fetchAll(
+        if (!empty($missingUids)) {
+            $extraUsers = $db->fetchAll(
                 $db->select('uid', 'name', 'screenName', 'mail')
                     ->from('table.users')
-                    ->where('uid IN ?', $authorIds)
+                    ->where('uid IN ?', array_values(array_unique($missingUids)))
             );
-            foreach ($users as $u) {
+            foreach ($extraUsers as $u) {
                 $uid = (int)($u['uid'] ?? 0);
                 $userMap[$uid] = [
                     'name' => trim((string)($u['screenName'] ?? '')) !== ''
@@ -1152,12 +1294,16 @@ function puock_render_comment_moments_html(array $items)
     } catch (Throwable $e) {
         $loadSvg = '';
     }
+    $contentClass = function_exists('puock_entry_content_class')
+        ? puock_entry_content_class('mt10 moment-content')
+        : 'mt10 moment-content entry-content show-link-icon';
 
     $out = '';
     foreach ($items as $moment) {
         $id = (int)($moment['id'] ?? 0);
         $created = (int)($moment['created'] ?? 0);
-        $display = $created > 0 ? date('Y-m-d H:i', $created) : '';
+        $exactTime = $created > 0 ? date('Y-m-d H:i', $created) : '';
+        $display = ($created > 0 && function_exists('friendly_date')) ? (string)friendly_date($created) : $exactTime;
         $creatorName = htmlspecialchars((string)($moment['creatorName'] ?? '博主'), ENT_QUOTES, 'UTF-8');
         $creatorAvatar = htmlspecialchars((string)($moment['creatorAvatar'] ?? ''), ENT_QUOTES, 'UTF-8');
         $avatarSrc = $loadSvg !== '' ? $loadSvg : $creatorAvatar;
@@ -1166,14 +1312,18 @@ function puock_render_comment_moments_html(array $items)
         $textHtml = puock_moment_content_to_html($split['text']);
 
         $mediaHtml = '';
-        if (!empty($split['images'])) {
+        $imgCount = count($split['images']);
+        if ($imgCount > 0) {
+            $gridMod = ($imgCount === 1) ? ' resimg-1' : (($imgCount === 2) ? ' resimg-2' : (($imgCount === 4) ? ' resimg-4' : ''));
+            $inner = '';
             foreach ($split['images'] as $imgUrl) {
                 $safeImg = htmlspecialchars((string)$imgUrl, ENT_QUOTES, 'UTF-8');
                 $imgPlaceholder = $loadSvg !== '' ? $loadSvg : $safeImg;
-                $mediaHtml .= '<a href="' . $safeImg . '" target="_blank" rel="nofollow noopener">'
+                $inner .= '<a href="' . $safeImg . '" class="no-icon" rel="nofollow noopener">'
                     . '<img src="' . $imgPlaceholder . '" class="lazy" data-src="' . $safeImg . '" alt="" />'
                     . '</a>';
             }
+            $mediaHtml = '<div class="resimg' . $gridMod . '">' . $inner . '</div>';
         }
 
         $out .= '<div class="mb20 puock-text moments-item" id="moment-' . $id . '">'
@@ -1188,12 +1338,12 @@ function puock_render_comment_moments_html(array $items)
             . '</div>'
             . '<div class="col-12 col-md-11">'
             . '<div class="p-block moment-content-box"><span class="al"></span>'
-            . '<div class="mt10 moment-content entry-content show-link-icon">'
+            . '<div class="' . htmlspecialchars($contentClass, ENT_QUOTES, 'UTF-8') . '">'
             . $textHtml
-            . ($mediaHtml !== '' ? '<div class="resimg">' . $mediaHtml . '</div>' : '')
+            . $mediaHtml
             . '</div>'
             . '<div class="mt10 moment-footer p-flex-s-right"><span class="t-sm c-sub">'
-            . '<span class="mr-2"><i class="fa-regular fa-clock mr-1"></i>' . htmlspecialchars($display, ENT_QUOTES, 'UTF-8') . '</span>'
+            . '<span class="me-2" title="' . htmlspecialchars($exactTime, ENT_QUOTES, 'UTF-8') . '"><i class="fa-regular fa-clock me-1"></i>' . htmlspecialchars($display, ENT_QUOTES, 'UTF-8') . '</span>'
             . '</span></div>'
             . '</div>'
             . '</div>'

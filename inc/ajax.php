@@ -1,6 +1,24 @@
 <?php
 if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 
+// 前台用户中心 AJAX 接口（更新资料 / 修改密码）
+if (
+    !defined('__TYPECHO_ADMIN__')
+    && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+    && in_array((string)($_POST['pk_action'] ?? ''), ['user_update_profile', 'user_update_password'], true)
+) {
+    if (!headers_sent()) {
+        header('Content-Type: application/json; charset=UTF-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    }
+    $act = (string)$_POST['pk_action'];
+    $resp = function_exists('puock_uc_handle_ajax_action')
+        ? puock_uc_handle_ajax_action($act)
+        : ['code' => 1, 'msg' => '用户中心模块未加载', 'data' => null];
+    echo json_encode($resp, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
 // 首页无刷新「加载更多」AJAX 接口
 if (!defined('__TYPECHO_ADMIN__') && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && (($_POST['pk_action'] ?? '') === 'load_more_posts')) {
     if (!headers_sent()) {

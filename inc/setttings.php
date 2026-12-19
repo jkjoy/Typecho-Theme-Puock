@@ -4,12 +4,120 @@ function themeConfig($form)
 {   
     themeAutoUpgradeNotice();
     echo '<style>.typecho-page-title h2 {font-weight: 600;color: #737373;}.typecho-page-title h2:before {content: "#";margin-right: 6px;color: #ff6d6d; font-size: 20px;font-weight: 600;}.themeConfig h3 {color: #737373;font-size: 20px;}.themeConfig h3:before {content: "[";margin-right: 5px;color: #ff6d6d;font-size: 25px;}.themeConfig h3:after {content: "]";margin-left: 5px;color: #ff6d6d;font-size: 25px;}.themeConfiginfo{border: 1px solid #ffadad;padding: 20px;margin: -15px 10px 25px 0;background: #ffffff;border-radius: 5px;color: #ff6d6d;}</style>';
-    $logoUrl = new Typecho_Widget_Helper_Form_Element_Text('logoUrl', NULL, NULL, _t('<span class="themeConfig"><h3>博客设置</h3></span><div class="themeConfiginfo">全局设置</div>站点 LOGO 地址'), _t('建议尺寸 100px * 100px,不填写则使用站点标题'));
+    $logoUrl = new Typecho_Widget_Helper_Form_Element_Text('logoUrl', NULL, NULL, _t('<span class="themeConfig"><h3>博客设置</h3></span><div class="themeConfiginfo">全局与视觉外观设置</div>站点 LOGO 地址（日光模式）'), _t('建议比例 500*125 的 PNG 无底色图片，不填写则使用站点标题'));
     $form->addInput($logoUrl);
-    $icoUrl = new Typecho_Widget_Helper_Form_Element_Text('icoUrl', NULL, NULL, _t('站点 Favicon 地址'), _t('建议尺寸 16px * 16px,不填写则使用默认图标'));
+    $darkLogoUrl = new Typecho_Widget_Helper_Form_Element_Text('darkLogoUrl', NULL, NULL, _t('暗黑模式 LOGO 地址'), _t('暗黑模式下显示的 LOGO 地址，留空则沿用上方站点 LOGO'));
+    $form->addInput($darkLogoUrl);
+    $logo_loop_light = new Typecho_Widget_Helper_Form_Element_Radio(
+        'logo_loop_light',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('LOGO 扫光动画')
+    );
+    $form->addInput($logo_loop_light);
+    $icoUrl = new Typecho_Widget_Helper_Form_Element_Text('icoUrl', NULL, NULL, _t('站点 Favicon 地址'), _t('建议尺寸 32px * 32px，不填写则使用默认图标'));
     $form->addInput($icoUrl);
-    $primaryColor = new Typecho_Widget_Helper_Form_Element_Text('primaryColor', NULL, NULL, _t('主题主色调'), _t('默认浅蓝色 <b style=color:red>#A7E6F4</b> 常见的<a href="https://tool.imsun.org/" target="_blank">颜色选择器</a>'));
+    $primaryColor = new Typecho_Widget_Helper_Form_Element_Text('primaryColor', NULL, NULL, _t('主题主色调'), _t('留空默认使用 Puock 主题蓝 <code>#1c60f3</code>，可填写任意 HEX/RGB 颜色值'));
     $form->addInput($primaryColor);
+    $theme_mode = new Typecho_Widget_Helper_Form_Element_Radio(
+        'theme_mode',
+        array('auto' => _t('跟随系统'), 'light' => _t('日光模式'), 'dark' => _t('暗黑模式')),
+        'auto',
+        _t('默认主题模式')
+    );
+    $form->addInput($theme_mode);
+    $theme_dark_palette = new Typecho_Widget_Helper_Form_Element_Radio(
+        'theme_dark_palette',
+        array('blueblack' => _t('蓝黑（经典）'), 'bootstrap' => _t('纯黑（Bootstrap）')),
+        'blueblack',
+        _t('暗黑模式配色方案')
+    );
+    $form->addInput($theme_dark_palette);
+    $theme_mode_s = new Typecho_Widget_Helper_Form_Element_Radio(
+        'theme_mode_s',
+        array('1' => _t('允许'), '0' => _t('关闭')),
+        '1',
+        _t('允许访客切换主题模式'),
+        _t('关闭后隐藏导航栏明暗模式切换按钮')
+    );
+    $form->addInput($theme_mode_s);
+    $nav_blur = new Typecho_Widget_Helper_Form_Element_Radio(
+        'nav_blur',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('导航栏毛玻璃效果')
+    );
+    $form->addInput($nav_blur);
+    $site_max_width = new Typecho_Widget_Helper_Form_Element_Text(
+        'site_max_width',
+        NULL,
+        '1240',
+        _t('网站最大宽度（px）'),
+        _t('默认 <code>1240</code>，有效范围 <code>320</code> - <code>2560</code>，仅影响桌面端内容容器宽度')
+    );
+    $form->addInput($site_max_width);
+    $block_not_tran = new Typecho_Widget_Helper_Form_Element_Text(
+        'block_not_tran',
+        NULL,
+        '100',
+        _t('全站区块不透明度（%）'),
+        _t('默认 <code>100</code>（范围 <code>10</code> - <code>100</code>），小于 100 时区块将呈半透明毛玻璃效果')
+    );
+    $form->addInput($block_not_tran);
+    $grey = new Typecho_Widget_Helper_Form_Element_Radio(
+        'grey',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('全站变灰（哀悼模式）')
+    );
+    $form->addInput($grey);
+    $page_animate = new Typecho_Widget_Helper_Form_Element_Radio(
+        'page_animate',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('页面模块载入动画')
+    );
+    $form->addInput($page_animate);
+    $page_ajax_load = new Typecho_Widget_Helper_Form_Element_Radio(
+        'page_ajax_load',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('页面无刷新加载（PJAX）'),
+        _t('开启后站内链接使用 InstantClick 无刷新加载；如与第三方插件脚本冲突可关闭')
+    );
+    $form->addInput($page_ajax_load);
+    $cn_sc_tc_toggle = new Typecho_Widget_Helper_Form_Element_Radio(
+        'cn_sc_tc_toggle',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('简繁体一键切换按钮'),
+        _t('开启后导航栏（桌面端与移动端）将显示简繁体切换按钮，内置本地 OpenCC 词库无需外链 CDN')
+    );
+    $form->addInput($cn_sc_tc_toggle);
+    $cn_sc_tc_default = new Typecho_Widget_Helper_Form_Element_Radio(
+        'cn_sc_tc_default',
+        array('sc' => _t('简体中文'), 'tc' => _t('繁體中文')),
+        'sc',
+        _t('默认中文字形'),
+        _t('设定站点默认以简体或繁体显示；开启上方按钮后访客可随时一键切换')
+    );
+    $form->addInput($cn_sc_tc_default);
+    $open_user_center = new Typecho_Widget_Helper_Form_Element_Radio(
+        'open_user_center',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('启用前台用户中心'),
+        _t('开启后登录用户可访问 <code>/uc</code> 前台用户中心管理个人资料、密码、文章与评论；关闭则跳转 Typecho 后台')
+    );
+    $form->addInput($open_user_center);
+    $css_code_header = new Typecho_Widget_Helper_Form_Element_Textarea(
+        'css_code_header',
+        NULL,
+        NULL,
+        _t('头部自定义全局 CSS 样式'),
+        _t('无需填写 <code>&lt;style&gt;</code> 标签，例如：<code>#header{box-shadow:none;}</code>')
+    );
+    $form->addInput($css_code_header);
     $cnavatar = new Typecho_Widget_Helper_Form_Element_Text('cnavatar', NULL, NULL, _t('Gravatar镜像'), _t('默认使用https://cravatar.cn/avatar/'));
     $form->addInput($cnavatar);
     $sticky = new Typecho_Widget_Helper_Form_Element_Text('sticky', NULL, NULL, _t('<span class="themeConfig"><h3>文章推荐与幻灯公告</h3></span><div class="themeConfiginfo">置顶文章、首页幻灯片与全局滚动公告配置</div>置顶文章'), _t('支持多个置顶文章，填入文章的 cid，多个 cid 以 <code>|</code> 隔开，如：<code>1|2|3</code>，留空则不置顶'));
@@ -252,8 +360,32 @@ function themeConfig($form)
         _t('优先直读数据库 <code>links</code> 表（兼容通用 <code>Links</code> 与旧版 <code>Puock</code> 插件）；无表或无有效记录时使用此处配置。<br><b style=color:red>每行一条，格式：</b><b>名称|网址|图标|描述|邮箱|分类</b>（后四项可选，分类填 <code>home</code> 可指定首页显示）')
     );
     $form->addInput($friendlinks);
+    $index_link_sort = new Typecho_Widget_Helper_Form_Element_Text(
+        'index_link_sort',
+        NULL,
+        'home',
+        _t('首页友情链接筛选分类'),
+        _t('默认 <code>home</code>（若无该分类则自动回退展示全部启用友链）；填 <code>ALL</code> 展示全部分类')
+    );
+    $form->addInput($index_link_sort);
+    $link_page_url = new Typecho_Widget_Helper_Form_Element_Text(
+        'link_page_url',
+        NULL,
+        NULL,
+        _t('友情链接独立页地址'),
+        _t('选填，填写后将在首页底部友情链接区域右侧显示「更多链接」入口，如：<code>/links.html</code>')
+    );
+    $form->addInput($link_page_url);
+    $moments_per_page = new Typecho_Widget_Helper_Form_Element_Text(
+        'moments_per_page',
+        NULL,
+        '10',
+        _t('时光圈 / 瞬间每页条数'),
+        _t('默认 <code>10</code> 条')
+    );
+    $form->addInput($moments_per_page);
     $off_img_viewer = new Typecho_Widget_Helper_Form_Element_Radio('off_img_viewer',
-    array('0'=> _t('开启'), '1'=> _t('关闭')),'0', _t('<span class="themeConfig"><h3>文章页设置</h3></span><div class="themeConfiginfo">文章页面的相关设置</div>图片灯箱效果'));
+    array('0'=> _t('开启'), '1'=> _t('关闭')),'0', _t('<span class="themeConfig"><h3>文章页与评论设置</h3></span><div class="themeConfiginfo">文章阅读细节、外链跳转与评论安全配置</div>图片灯箱效果'));
     $form->addInput($off_img_viewer);
     $off_code_highlighting = new Typecho_Widget_Helper_Form_Element_Radio('off_code_highlighting',
     array('0'=> _t('开启'), '1'=> _t('关闭')),'0', _t('代码高亮显示'));
@@ -261,9 +393,208 @@ function themeConfig($form)
     $main_lazy_img = new Typecho_Widget_Helper_Form_Element_Radio('main_lazy_img',
     array('0'=> _t('开启'), '1'=> _t('关闭')),'0', _t('文章图片懒加载'));
     $form->addInput($main_lazy_img);
+    $post_content_indent = new Typecho_Widget_Helper_Form_Element_Radio(
+        'post_content_indent',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('正文内容首行缩进')
+    );
+    $form->addInput($post_content_indent);
+    $page_link_before_icon = new Typecho_Widget_Helper_Form_Element_Radio(
+        'page_link_before_icon',
+        array('1' => _t('显示'), '0' => _t('隐藏')),
+        '1',
+        _t('正文内容链接前显示图标')
+    );
+    $form->addInput($page_link_before_icon);
+    $link_blank_content = new Typecho_Widget_Helper_Form_Element_Radio(
+        'link_blank_content',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('正文外链新标签页打开')
+    );
+    $form->addInput($link_blank_content);
+    $link_go_page = new Typecho_Widget_Helper_Form_Element_Radio(
+        'link_go_page',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('正文外链使用站外跳转页'),
+        _t('开启后文章/页面/评论正文中的外部链接自动改写为安全跳转页')
+    );
+    $form->addInput($link_go_page);
     $use_post_menu = new Typecho_Widget_Helper_Form_Element_Radio('use_post_menu',
     array('0'=> _t('开启'), '1'=> _t('关闭')),'1', _t('文章目录生成'), _t('选择开启则在文章页显示文章目录'));
     $form->addInput($use_post_menu);
+    $use_post_menu_open = new Typecho_Widget_Helper_Form_Element_Radio(
+        'use_post_menu_open',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('文章目录默认展开'),
+        _t('开启「文章目录生成」后有效，进入文章页自动展开目录面板')
+    );
+    $form->addInput($use_post_menu_open);
+    $post_read_progress = new Typecho_Widget_Helper_Form_Element_Radio(
+        'post_read_progress',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('文章顶部阅读进度条')
+    );
+    $form->addInput($post_read_progress);
+    $hide_post_views = new Typecho_Widget_Helper_Form_Element_Radio(
+        'hide_post_views',
+        array('0' => _t('显示'), '1' => _t('隐藏')),
+        '0',
+        _t('隐藏文章浏览量')
+    );
+    $form->addInput($hide_post_views);
+    $post_read_time = new Typecho_Widget_Helper_Form_Element_Radio(
+        'post_read_time',
+        array('1' => _t('显示'), '0' => _t('隐藏')),
+        '1',
+        _t('显示文章字数与预计阅读时间')
+    );
+    $form->addInput($post_read_time);
+    $post_expire_tips_open = new Typecho_Widget_Helper_Form_Element_Radio(
+        'post_expire_tips_open',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('文章超过时效提示')
+    );
+    $form->addInput($post_expire_tips_open);
+    $post_expire_tips_day = new Typecho_Widget_Helper_Form_Element_Text(
+        'post_expire_tips_day',
+        NULL,
+        '180',
+        _t('时效提示天数阈值'),
+        _t('最后更新时间超过该天数时显示时效提醒，默认 <code>180</code> 天')
+    );
+    $form->addInput($post_expire_tips_day);
+    $post_expire_tips = new Typecho_Widget_Helper_Form_Element_Textarea(
+        'post_expire_tips',
+        NULL,
+        '本文最后更新于 {date}，文中所关联的信息可能已发生改变，请知悉！',
+        _t('时效提示文案'),
+        _t('支持 <code>{date}</code> 占位符代表最后更新时间')
+    );
+    $form->addInput($post_expire_tips);
+    $post_poster_open = new Typecho_Widget_Helper_Form_Element_Radio(
+        'post_poster_open',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('文章分享海报生成')
+    );
+    $form->addInput($post_poster_open);
+    $page_copy_right = new Typecho_Widget_Helper_Form_Element_Radio(
+        'page_copy_right',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('显示正文底部版权/转载说明')
+    );
+    $form->addInput($page_copy_right);
+    $post_reprint_note = new Typecho_Widget_Helper_Form_Element_Textarea(
+        'post_reprint_note',
+        NULL,
+        '除特殊说明外本站文章皆由CC-4.0协议发布，转载请注明出处。',
+        _t('正文转载/版权说明文案')
+    );
+    $form->addInput($post_reprint_note);
+    $page_b_recommend = new Typecho_Widget_Helper_Form_Element_Radio(
+        'page_b_recommend',
+        array('1' => _t('显示'), '0' => _t('隐藏')),
+        '1',
+        _t('显示正文底部相关文章推荐')
+    );
+    $form->addInput($page_b_recommend);
+    $page_b_recommend_num = new Typecho_Widget_Helper_Form_Element_Text(
+        'page_b_recommend_num',
+        NULL,
+        '4',
+        _t('相关推荐文章数量'),
+        _t('建议填写 4 的倍数，默认 <code>4</code>')
+    );
+    $form->addInput($page_b_recommend_num);
+    $post_foot_qrcode_open = new Typecho_Widget_Helper_Form_Element_Radio(
+        'post_foot_qrcode_open',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('文章正文底部二维码')
+    );
+    $form->addInput($post_foot_qrcode_open);
+    $post_foot_qrcode_title = new Typecho_Widget_Helper_Form_Element_Text(
+        'post_foot_qrcode_title',
+        NULL,
+        NULL,
+        _t('文章底部二维码标题'),
+        _t('如：扫码关注公众号')
+    );
+    $form->addInput($post_foot_qrcode_title);
+    $post_foot_qrcode_img = new Typecho_Widget_Helper_Form_Element_Text(
+        'post_foot_qrcode_img',
+        NULL,
+        NULL,
+        _t('文章底部二维码图片地址'),
+        _t('建议 1:1 比例图片')
+    );
+    $form->addInput($post_foot_qrcode_img);
+    $close_post_comment = new Typecho_Widget_Helper_Form_Element_Radio(
+        'close_post_comment',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('关闭全站评论功能'),
+        _t('开启后隐藏全站评论区并拦截新评论提交（时光圈无插件发布除外）')
+    );
+    $form->addInput($close_post_comment);
+    $vd_comment_need_chinese = new Typecho_Widget_Helper_Form_Element_Radio(
+        'vd_comment_need_chinese',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('评论必须包含中文字符'),
+        _t('开启后提交的评论必须至少包含一个中文汉字，有效拦截全英文垃圾评论（时光圈作者发布除外）')
+    );
+    $form->addInput($vd_comment_need_chinese);
+    $comment_private_enable = new Typecho_Widget_Helper_Form_Element_Radio(
+        'comment_private_enable',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('允许评论者勾选「评论仅对作者可见」'),
+        _t('开启后评论表单显示「仅作者可见」勾选框；同时文章/页面自定义字段也支持整篇设置「评论仅对作者可见」')
+    );
+    $form->addInput($comment_private_enable);
+    $comment_level = new Typecho_Widget_Helper_Form_Element_Radio(
+        'comment_level',
+        array('1' => _t('显示'), '0' => _t('隐藏')),
+        '1',
+        _t('显示评论等级与博友标识')
+    );
+    $form->addInput($comment_level);
+    $comment_author_link_go = new Typecho_Widget_Helper_Form_Element_Radio(
+        'comment_author_link_go',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('评论者网站链接使用跳转页')
+    );
+    $form->addInput($comment_author_link_go);
+    $comment_show_ua = new Typecho_Widget_Helper_Form_Element_Radio(
+        'comment_show_ua',
+        array('1' => _t('显示'), '0' => _t('隐藏')),
+        '1',
+        _t('评论显示系统与浏览器 UA')
+    );
+    $form->addInput($comment_show_ua);
+    $comment_show_ip = new Typecho_Widget_Helper_Form_Element_Radio(
+        'comment_show_ip',
+        array('1' => _t('显示'), '0' => _t('隐藏')),
+        '1',
+        _t('评论显示 IP 归属地')
+    );
+    $form->addInput($comment_show_ip);
+    $comment_dont_show_owner_ip = new Typecho_Widget_Helper_Form_Element_Radio(
+        'comment_dont_show_owner_ip',
+        array('0' => _t('显示'), '1' => _t('不显示')),
+        '0',
+        _t('不显示站长 IP 归属地')
+    );
+    $form->addInput($comment_dont_show_owner_ip);
     $go_link_mode = new Typecho_Widget_Helper_Form_Element_Radio(
     'go_link_mode',
     array('path'=> _t('/go/短链接'), 'query'=> _t('/?goto 参数')),'path', _t('站外跳转链接格式'), _t('推荐使用 /go/ 短链接；如环境不支持该路由，可切换为 ?goto 参数'));
@@ -331,8 +662,24 @@ function themeConfig($form)
     $form->addInput($ICP);
     $showsidebar = new Typecho_Widget_Helper_Form_Element_Radio('showsidebar',
     array('0'=> _t('关闭'), '1'=> _t('显示')),
-    '0', _t('<br><span class="themeConfig"><h3>侧边栏设置</h3></span><div class="themeConfiginfo">如果选择关闭侧边栏则下方的侧边栏显示设置将无效</div>全局侧边栏显示'), _t('选择关闭则侧边栏在所有页面均不显示'));
+    '0', _t('<br><span class="themeConfig"><h3>侧边栏设置</h3></span><div class="themeConfiginfo">全局侧边栏、文章页侧边栏与移动端抽屉侧边栏配置</div>全局侧边栏显示'), _t('选择关闭则首页及归档页不显示侧边栏（可配合下方「保留文章页侧边栏」或「移动端抽屉侧边栏」使用）'));
     $form->addInput($showsidebar);
+    $keep_single_sidebar = new Typecho_Widget_Helper_Form_Element_Radio(
+        'keep_single_sidebar',
+        array('0' => _t('关闭'), '1' => _t('开启')),
+        '0',
+        _t('关闭全局侧边栏时仍保留文章页侧边栏'),
+        _t('开启后首页、分类、标签等页面隐藏侧边栏，文章页依然显示（单篇文章仍可用「隐藏侧边栏」字段覆盖）')
+    );
+    $form->addInput($keep_single_sidebar);
+    $mobile_sidebar_enable = new Typecho_Widget_Helper_Form_Element_Radio(
+        'mobile_sidebar_enable',
+        array('1' => _t('开启'), '0' => _t('关闭')),
+        '1',
+        _t('启用移动端抽屉侧边栏'),
+        _t('开启后在移动端右下角浮动栏显示抽屉侧边栏开关按钮，点击可侧滑展开侧边栏小工具')
+    );
+    $form->addInput($mobile_sidebar_enable);
     $bgUrl = new Typecho_Widget_Helper_Form_Element_Text('bgUrl', NULL, NULL, _t('自定义背景图片地址'), _t('用于侧边栏个人信息展示的背景图片'));
     $form->addInput($bgUrl);
     $sidebarHotPostsLimit = new Typecho_Widget_Helper_Form_Element_Text(
@@ -392,4 +739,52 @@ function themeFields($layout) {
         _t('开启后该文章将在其所属分类归档页面中置顶显示')
     );
     $layout->addItem($stickyInCategory);
+    $hideSide = new Typecho_Widget_Helper_Form_Element_Radio(
+        'hide_side',
+        array('0' => _t('否'), '1' => _t('是')),
+        '0',
+        _t('隐藏侧边栏'),
+        _t('仅针对当前文章/独立页面隐藏右侧边栏')
+    );
+    $layout->addItem($hideSide);
+    $authorCatComment = new Typecho_Widget_Helper_Form_Element_Radio(
+        'author_cat_comment',
+        array('0' => _t('否'), '1' => _t('是')),
+        '0',
+        _t('评论仅对作者可见'),
+        _t('开启后本文/本页所有评论正文仅对文章作者与管理员可见，其他访客将看到加密提示')
+    );
+    $layout->addItem($authorCatComment);
+    $originAuthor = new Typecho_Widget_Helper_Form_Element_Text(
+        'origin_author',
+        NULL,
+        NULL,
+        _t('文章出处名称'),
+        _t('若为转载文章可填写来源名称（配合开启「正文底部版权/转载说明」展示）')
+    );
+    $layout->addItem($originAuthor);
+    $originUrl = new Typecho_Widget_Helper_Form_Element_Text(
+        'origin_url',
+        NULL,
+        NULL,
+        _t('文章出处链接'),
+        _t('转载文章原文链接（需以 http:// 或 https:// 开头）')
+    );
+    $layout->addItem($originUrl);
+    $pageLinksId = new Typecho_Widget_Helper_Form_Element_Text(
+        'page_links_id',
+        NULL,
+        NULL,
+        _t('友情链接筛选分类（仅友链页模板有效）'),
+        _t('填写要展示的友链分类名称（sort），多个用逗号 <code>,</code> 或 <code>|</code> 分隔，按填写顺序分组展示；留空则展示全部分类')
+    );
+    $layout->addItem($pageLinksId);
+    $useThemeLinkForward = new Typecho_Widget_Helper_Form_Element_Radio(
+        'use_theme_link_forward',
+        array('0' => _t('直接跳转'), '1' => _t('使用主题跳转页')),
+        '0',
+        _t('友链页链接跳转方式（仅友链页模板有效）'),
+        _t('选择「使用主题跳转页」后，友链页中的外部链接将通过 /go/ 安全跳转页打开')
+    );
+    $layout->addItem($useThemeLinkForward);
 }
