@@ -671,7 +671,49 @@ function getPermalinkFromCoid($coid) {
 }
 
 /**
- * 读取所有标记为「仅作者可见」的单条评论 ID 列表
+ * 确保 comments 表存在 pk_private 整型字段（避免单行 JSON 并发覆盖与 TEXT 截断泄露）
+ */
+function puock_ensure_private_comment_column(): bool
+{
+    static $checked = null;
+    if ($checked !== null) {
+        return $checked;
+    }
+
+    try {
+        $db = Typecho_Db::get();
+        $prefix = $db->getPrefix();
+        $sample = $db->fetchRow($db->select()->from('table.comments')->limit(1));
+        if (is_array($sample) && array_key_exists('pk_private', $sample)) {
+            $checked = true;
+            return true;
+        }
+        // 表为空或尚无该列时尝试探测 / 添加列
+        try {
+            $db->fetchRow($db->select('pk_private')->from('table.comments')->limit(1));
+            $checked = true;
+            return true;
+        } catch (Throwable $probeErr) {
+        }
+
+        $adapter = method_exists($db, 'getAdapter') ? $db->getAdapter() : null;
+        $qTable = (is_object($adapter) && method_exists($adapter, 'quoteColumn'))
+            ? $adapter->quoteColumn($prefix . 'comments')
+            : '`' . $prefix . 'comments`';
+        $qCol = (is_object($adapter) && method_exists($adapter, 'quoteColumn'))
+            ? $adapter->quoteColumn('pk_private')
+            : '`pk_private`';
+        $db->query("ALTER TABLE {$qTable} ADD COLUMN {$qCol} INTEGER DEFAULT 0");
+        $checked = true;
+    } catch (Throwable $e) {
+        $checked = false;
+    }
+
+    return $checked;
+}
+
+/**
+ * 读取所有标记为「仅作者可见」的单条评论 ID 列表（合并原生字段与历史选项，异常时 Fail-Closed）
  *
  * @return int[]
  */
@@ -682,9 +724,27 @@ function puock_get_private_comment_ids(bool $forceRefresh = false): array
         return $cached;
     }
 
+    $GLOBALS['puock_private_comments_corrupted'] = false;
     $ids = [];
     try {
         $db = Typecho_Db::get();
+
+        // 1. 优先读取表字段 pk_private = 1（无并发竞争与容量上限）
+        if (puock_ensure_private_comment_column()) {
+            $colRows = $db->fetchAll(
+                $db->select('coid')
+                    ->from('table.comments')
+                    ->where('pk_private = ?', 1)
+            );
+            foreach ($colRows as $cr) {
+                $iv = (int)($cr['coid'] ?? 0);
+                if ($iv > 0) {
+                    $ids[$iv] = $iv;
+                }
+            }
+        }
+
+        // 2. 兼容读取旧版 table.options 中的 puock_private_comments
         $row = $db->fetchRow(
             $db->select('value')
                 ->from('table.options')
@@ -692,7 +752,7 @@ function puock_get_private_comment_ids(bool $forceRefresh = false): array
                 ->where('user = ?', 0)
                 ->limit(1)
         );
-        if (is_array($row) && !empty($row['value'])) {
+        if (is_array($row) && isset($row['value']) && trim((string)$row['value']) !== '') {
             $decoded = json_decode((string)$row['value'], true);
             if (is_array($decoded)) {
                 foreach ($decoded as $v) {
@@ -701,9 +761,15 @@ function puock_get_private_comment_ids(bool $forceRefresh = false): array
                         $ids[$iv] = $iv;
                     }
                 }
+            } else {
+                // JSON 损坏（例如旧数据被截断）：记录日志并触发 Fail-Closed，绝不静默公开
+                error_log('[puock-comments] Corrupted puock_private_comments JSON detected; failing closed.');
+                $GLOBALS['puock_private_comments_corrupted'] = true;
             }
         }
     } catch (Throwable $e) {
+        error_log('[puock-comments] Failed to load private comment IDs: ' . $e->getMessage());
+        $GLOBALS['puock_private_comments_corrupted'] = true;
         $ids = [];
     }
 
@@ -722,6 +788,9 @@ function puock_is_comment_private_flag(int $coid): bool
     static $map = null;
     static $lastCount = -1;
     $ids = puock_get_private_comment_ids();
+    if (!empty($GLOBALS['puock_private_comments_corrupted'])) {
+        return true;
+    }
     if ($map === null || $lastCount !== count($ids)) {
         $map = array_fill_keys($ids, true);
         $lastCount = count($ids);
@@ -730,7 +799,7 @@ function puock_is_comment_private_flag(int $coid): bool
 }
 
 /**
- * 将指定 coid 写入「仅作者可见」私密评论列表
+ * 将指定 coid 写入「仅作者可见」私密评论标记（优先原子更新 comments.pk_private 列）
  */
 function puock_mark_comment_private(int $coid): bool
 {
@@ -738,13 +807,31 @@ function puock_mark_comment_private(int $coid): bool
         return false;
     }
     try {
+        $db = Typecho_Db::get();
+        if (puock_ensure_private_comment_column()) {
+            $db->query(
+                $db->update('table.comments')
+                    ->rows(['pk_private' => 1])
+                    ->where('coid = ?', $coid)
+            );
+            puock_get_private_comment_ids(true);
+            return true;
+        }
+
+        // 回退旧版 options 存储（仅在无法新增表字段时使用，并限制长度防截断）
         $ids = puock_get_private_comment_ids(true);
+        if (!empty($GLOBALS['puock_private_comments_corrupted'])) {
+            return false;
+        }
         if (!in_array($coid, $ids, true)) {
             $ids[] = $coid;
             sort($ids, SORT_NUMERIC);
         }
         $encoded = (string)json_encode(array_values($ids));
-        $db = Typecho_Db::get();
+        if (strlen($encoded) > 60000) {
+            error_log('[puock-comments] puock_private_comments exceeded safe size limit.');
+            return false;
+        }
         $exists = $db->fetchRow(
             $db->select('name')
                 ->from('table.options')
@@ -765,10 +852,10 @@ function puock_mark_comment_private(int $coid): bool
                     ->rows(['name' => 'puock_private_comments', 'user' => 0, 'value' => $encoded])
             );
         }
-        // 刷新静态缓存
         puock_get_private_comment_ids(true);
         return true;
     } catch (Throwable $e) {
+        error_log('[puock-comments] Failed to mark comment private: ' . $e->getMessage());
         return false;
     }
 }
@@ -974,7 +1061,7 @@ function puock_on_before_comment($comment, $post)
     try {
         $template = is_object($post) ? (string)($post->template ?? '') : '';
         $user = Typecho_Widget::widget('Widget_User');
-        if ($template === 'page-moments.php' && is_object($user) && $user->hasLogin() && $user->pass('contributor', true)) {
+        if ($template === 'page-moments.php' && is_object($user) && $user->hasLogin() && $user->pass('editor', true)) {
             $isMomentsStaffPublish = true;
         }
     } catch (Throwable $e) {
@@ -1026,6 +1113,14 @@ function puock_on_before_comment($comment, $post)
     // 回复私密评论时自动继承私密属性，避免作者或用户回复时泄露对话
     if (!$wantPrivate && $parentId > 0 && puock_is_comment_private_flag($parentId)) {
         $wantPrivate = true;
+    }
+
+    // 提交私密评论前预检存储通道，确保无法标记私密时 Fail-Closed 中止提交，避免评论以公开形态入库
+    if ($wantPrivate && !puock_ensure_private_comment_column()) {
+        $existingIds = puock_get_private_comment_ids(true);
+        if (!empty($GLOBALS['puock_private_comments_corrupted']) || strlen((string)json_encode($existingIds)) > 58000) {
+            puock_abort_comment_submit('私密评论存储异常，为保护您的隐私已阻止公开提交，请联系站长处理', 500);
+        }
     }
 
     $GLOBALS['puock_pending_private_comment'] = $wantPrivate;

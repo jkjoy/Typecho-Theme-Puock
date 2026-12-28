@@ -157,10 +157,8 @@ class timthumb
     protected static $curlFH = false;
     protected static $curlRedirectUrl = '';
 
-    protected function puockIsSignedExternalRequest(): bool
+    protected function puockIsSignedRequest(): bool
     {
-        if (!$this->isURL) return false;
-        if (!defined('PUOCK_TIMTHUMB_REQUIRE_SIG') || !PUOCK_TIMTHUMB_REQUIRE_SIG) return false;
         if (!defined('PUOCK_TIMTHUMB_KEY') || !is_string(PUOCK_TIMTHUMB_KEY) || PUOCK_TIMTHUMB_KEY === '') return false;
 
         $sig = (string)$this->param('sig', '');
@@ -169,7 +167,10 @@ class timthumb
         $srcParam = (string)$this->param('src', '');
         if ($srcParam === '') return false;
         if (strpos($srcParam, "http://") === false && strpos($srcParam, "https://") === false) {
-            $srcParam = (string)self::safe_base64_decode($srcParam);
+            $decoded = self::safe_base64_decode($srcParam);
+            if (is_string($decoded) && $decoded !== '' && (strpos($decoded, "http://") === 0 || strpos($decoded, "https://") === 0)) {
+                $srcParam = $decoded;
+            }
         }
 
         $w = (int)$this->param('w', 0);
@@ -179,6 +180,13 @@ class timthumb
         $payload = $srcParam . '|' . $w . '|' . $h . '|' . $zc . '|' . $q;
         $expected = hash_hmac('sha256', $payload, PUOCK_TIMTHUMB_KEY);
         return function_exists('hash_equals') ? hash_equals($expected, $sig) : ($expected === $sig);
+    }
+
+    protected function puockIsSignedExternalRequest(): bool
+    {
+        if (!$this->isURL) return false;
+        if (!defined('PUOCK_TIMTHUMB_REQUIRE_SIG') || !PUOCK_TIMTHUMB_REQUIRE_SIG) return false;
+        return $this->puockIsSignedRequest();
     }
 
     protected static function puockIsPublicIp(string $ip): bool
@@ -364,7 +372,7 @@ class timthumb
         }
         $this->url = parse_url($this->src);
         if ($this->myHost !== '') {
-            $this->src = preg_replace('/^https?:\/\/(?:www\.)?' . preg_quote($this->myHost, '/') . '(?=[\/?#]|$)/i', '', $this->src);
+            $this->src = preg_replace('/^https?:\/\/(?:www\.)?' . preg_quote($this->myHost, '/') . '(?::\d+)?(?=[\/?#]|$)/i', '', $this->src);
         }
 
         if (strlen($this->src) <= 3) {
@@ -446,6 +454,11 @@ class timthumb
                 $this->cachefile = $this->cacheDirectory . '/' . FILE_CACHE_PREFIX . $cachePrefix . md5($this->salt . implode('', $arr) . $this->fileCacheVersion) . FILE_CACHE_SUFFIX;
             }
         } else {
+            if (defined('PUOCK_TIMTHUMB_REQUIRE_SIG_LOCAL') && PUOCK_TIMTHUMB_REQUIRE_SIG_LOCAL) {
+                if (!$this->puockIsSignedRequest()) {
+                    return $this->error("Invalid or missing signature for internal image.");
+                }
+            }
             $this->localImage = $this->getLocalImagePath($this->src);
             if (!$this->localImage) {
                 $this->debug(1, "Could not find the local image: {$this->localImage}");
@@ -455,8 +468,16 @@ class timthumb
             }
             $this->debug(1, "Local image path is {$this->localImage}");
             $this->localImageMTime = @filemtime($this->localImage);
-            //We include the mtime of the local file in case in changes on disk.
-            $this->cachefile = $this->cacheDirectory . '/' . FILE_CACHE_PREFIX . $cachePrefix . md5($this->salt . $this->localImageMTime . $_SERVER ['QUERY_STRING'] . $this->fileCacheVersion) . FILE_CACHE_SUFFIX;
+            // 仅使用规范化核心参数计算缓存键，防止任意冗余查询参数刷爆缓存目录
+            $canonicalLocalKey = implode('|', [
+                (string)$this->localImage,
+                (int)$this->localImageMTime,
+                (int)abs($this->param('w', 0)),
+                (int)abs($this->param('h', 0)),
+                (int)$this->param('zc', DEFAULT_ZC),
+                (int)abs($this->param('q', DEFAULT_Q)),
+            ]);
+            $this->cachefile = $this->cacheDirectory . '/' . FILE_CACHE_PREFIX . $cachePrefix . md5($this->salt . $canonicalLocalKey . $this->fileCacheVersion) . FILE_CACHE_SUFFIX;
         }
         $this->debug(2, "Cache file is: " . $this->cachefile);
 
@@ -701,7 +722,17 @@ class timthumb
 
     protected function processImageAndWriteToCache($localImage)
     {
-        $sData = getimagesize($localImage);
+        $sData = @getimagesize($localImage);
+        if (!is_array($sData) || empty($sData['mime'])) {
+            return $this->error("The image being resized is not a valid image.");
+        }
+        $srcWidth = (int)($sData[0] ?? 0);
+        $srcHeight = (int)($sData[1] ?? 0);
+        $maxSrcDim = defined('PUOCK_TIMTHUMB_MAX_SRC_DIM') ? (int)PUOCK_TIMTHUMB_MAX_SRC_DIM : 8192;
+        $maxSrcPixels = defined('PUOCK_TIMTHUMB_MAX_SRC_PIXELS') ? (int)PUOCK_TIMTHUMB_MAX_SRC_PIXELS : 25000000;
+        if ($srcWidth <= 0 || $srcHeight <= 0 || $srcWidth > $maxSrcDim || $srcHeight > $maxSrcDim || ($srcWidth * $srcHeight) > $maxSrcPixels) {
+            return $this->error("Source image dimensions exceed security limits.");
+        }
         $origType = $sData[2];
         $mimeType = $sData['mime'];
 
@@ -735,12 +766,13 @@ class timthumb
         $new_height = (int)abs($this->param('h', 0));
         $zoom_crop = (int)$this->param('zc', DEFAULT_ZC);
         $quality = (int)abs($this->param('q', DEFAULT_Q));
-        $isSignedRemote = $this->isURL && defined('PUOCK_TIMTHUMB_REQUIRE_SIG') && PUOCK_TIMTHUMB_REQUIRE_SIG;
-        $align = $this->cropTop ? 't' : ($isSignedRemote ? 'c' : $this->param('a', 'c'));
-        $filters = $isSignedRemote ? DEFAULT_F : $this->param('f', DEFAULT_F);
-        $sharpen = $isSignedRemote ? (bool)DEFAULT_S : (bool)$this->param('s', DEFAULT_S);
-        $canvas_color = $isSignedRemote ? DEFAULT_CC : $this->param('cc', DEFAULT_CC);
-        $canvas_trans = $isSignedRemote ? true : (bool)$this->param('ct', '1');
+        $isSignedMode = ($this->isURL && defined('PUOCK_TIMTHUMB_REQUIRE_SIG') && PUOCK_TIMTHUMB_REQUIRE_SIG)
+            || (!$this->isURL && defined('PUOCK_TIMTHUMB_REQUIRE_SIG_LOCAL') && PUOCK_TIMTHUMB_REQUIRE_SIG_LOCAL);
+        $align = $this->cropTop ? 't' : ($isSignedMode ? 'c' : $this->param('a', 'c'));
+        $filters = $isSignedMode ? DEFAULT_F : $this->param('f', DEFAULT_F);
+        $sharpen = $isSignedMode ? (bool)DEFAULT_S : (bool)$this->param('s', DEFAULT_S);
+        $canvas_color = $isSignedMode ? DEFAULT_CC : $this->param('cc', DEFAULT_CC);
+        $canvas_trans = $isSignedMode ? true : (bool)$this->param('ct', '1');
 
         // set default width and height if neither are set already
         if ($new_width == 0 && $new_height == 0) {
@@ -1522,52 +1554,9 @@ class timthumb
                 $this->lastURLError = $curlErr !== '' ? $curlErr : ('HTTP status ' . $httpStatus);
                 return false;
             } else {
-                $ctx = stream_context_create([
-                    'http' => [
-                        'timeout' => CURL_TIMEOUT,
-                        'follow_location' => 0,
-                        'ignore_errors' => true,
-                        'header' => "User-Agent: Mozilla/5.0 (Windows NT 6.1) AppleWebKit/534.30 (KHTML, like Gecko) Chrome/12.0.742.122 Safari/534.30\r\n",
-                    ],
-                    'ssl' => [
-                        'verify_peer' => true,
-                        'verify_peer_name' => true,
-                    ],
-                ]);
-                $http_response_header = [];
-                $img = @file_get_contents($currentUrl, false, $ctx, 0, MAX_FILE_SIZE + 1);
-                $statusLine = $http_response_header[0] ?? '';
-                $httpStatus = 0;
-                if (preg_match('#HTTP/\S+\s+(\d{3})#i', $statusLine, $sm)) {
-                    $httpStatus = (int)$sm[1];
-                }
-                if ($httpStatus >= 300 && $httpStatus < 400) {
-                    $location = '';
-                    foreach ($http_response_header as $hdr) {
-                        if (stripos($hdr, 'Location:') === 0) {
-                            $location = trim(substr($hdr, 9));
-                        }
-                    }
-                    $nextUrl = $location !== '' ? self::puockResolveRedirectLocation($currentUrl, $location) : '';
-                    if ($nextUrl === '') {
-                        $this->lastURLError = 'Invalid redirect target.';
-                        return false;
-                    }
-                    $currentUrl = preg_replace('/ /', '%20', $nextUrl);
-                    continue;
-                }
-                if ($httpStatus == 404) {
-                    $this->set404();
-                }
-                if ($img === false || strlen($img) > MAX_FILE_SIZE || $httpStatus < 200 || $httpStatus >= 300) {
-                    $this->lastURLError = 'Failed to fetch remote image.';
-                    return false;
-                }
-                if (!file_put_contents($tempfile, $img)) {
-                    $this->error("Could not write temporary file.");
-                    return false;
-                }
-                return true;
+                // 无 cURL 扩展时无法通过 CURLOPT_RESOLVE 绑定已校验公网 IP，按 Fail-Closed 拒绝拉取以防 DNS Rebinding SSRF
+                $this->lastURLError = 'PHP cURL extension is required for safe remote image fetching.';
+                return false;
             }
         }
 

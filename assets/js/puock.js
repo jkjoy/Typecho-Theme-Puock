@@ -540,13 +540,15 @@ class Puock {
                     logoSrc = logoHref;
                 }
             }
-            const logoHtml = logoSrc ? `<img class="logo" id="${logoImgUid}" crossorigin="anonymous" referrerpolicy="no-referrer" src="${logoSrc}" alt="logo">` : "";
+            const safeLogoSrc = logoSrc ? this.escapeHtml(logoSrc) : "";
+            const safeCoverSrc = cover ? this.escapeHtml(cover) : "";
+            const logoHtml = safeLogoSrc ? `<img class="logo" id="${logoImgUid}" crossorigin="anonymous" referrerpolicy="no-referrer" src="${safeLogoSrc}" alt="logo">` : "";
 
             const html = `
 <div class="post-poster">
   <div class="post-poster-main" id="${posterUid}">
     <div class="cover" id="${coverBoxUid}">
-      <img id="${coverImgUid}" crossorigin="anonymous" referrerpolicy="no-referrer" src="${cover || ""}" alt="poster">
+      <img id="${coverImgUid}" crossorigin="anonymous" referrerpolicy="no-referrer" src="${safeCoverSrc}" alt="poster">
     </div>
     <div class="content">
       <p class="title mt20 fs16"></p>
@@ -1008,14 +1010,17 @@ class Puock {
                 let input = t.attr("data-cp-input")
                 let el = t.attr("data-cp-el")
                 let val = t.attr("data-cp-val")
-                let func = t.attr("data-cp-func")
-                let text;
-                if(typeof func !=="undefined"){
-                    text = window[func](t)
-                }else if (typeof val !== "undefined") {
+                let text = '';
+                if (typeof val !== "undefined") {
                     text = val
                 } else if (typeof input !== "undefined") {
-                    text = $(input).val()
+                    const $targetInput = $(input).first();
+                    const inputType = String($targetInput.attr('type') || '').toLowerCase();
+                    const inputName = String($targetInput.attr('name') || '');
+                    // 禁止读取隐藏字段、密码框及 CSRF 令牌输入框
+                    if ($targetInput.length && inputType !== 'hidden' && inputType !== 'password' && inputName !== '_') {
+                        text = $targetInput.val()
+                    }
                 } else if (typeof el !== "undefined") {
                     text = $(el).text()
                 } else {
@@ -1972,14 +1977,84 @@ class Puock {
         layer.close(id)
     }
 
+    sanitizeRemoteHtml(html) {
+        const doc = this.parseHtmlFragment(html);
+        const blockedTags = new Set([
+            'SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'APPLET',
+            'SVG', 'MATH', 'FORM', 'LINK', 'META', 'BASE', 'TEMPLATE'
+        ]);
+        const blockedAttrs = new Set(['srcdoc', 'formaction', 'xlink:href', 'data-url', 'data-cp-func', 'data-cp-input']);
+
+        const walk = (node) => {
+            const children = Array.from(node.childNodes || []);
+            for (const child of children) {
+                if (child.nodeType === 8) {
+                    node.removeChild(child);
+                    continue;
+                }
+                if (child.nodeType !== 1) continue;
+                if (blockedTags.has(child.tagName.toUpperCase())) {
+                    node.removeChild(child);
+                    continue;
+                }
+                for (const attr of Array.from(child.attributes || [])) {
+                    const name = attr.name.toLowerCase();
+                    const val = String(attr.value || '').trim();
+                    if (name.startsWith('on') || blockedAttrs.has(name)) {
+                        child.removeAttribute(attr.name);
+                        continue;
+                    }
+                    if (name === 'href' || name === 'src' || name === 'action') {
+                        if (val && !val.startsWith('#')) {
+                            const safe = this.safeHttpUrl(val);
+                            if (safe === '#') {
+                                child.removeAttribute(attr.name);
+                            } else {
+                                child.setAttribute(attr.name, safe);
+                            }
+                        }
+                    } else if (name === 'class') {
+                        const cls = val.split(/\s+/).filter(c => c && c !== 'pk-modal-toggle' && c !== 'pk-copy').join(' ');
+                        if (cls) {
+                            child.setAttribute('class', cls);
+                        } else {
+                            child.removeAttribute('class');
+                        }
+                    }
+                }
+                walk(child);
+            }
+        };
+
+        if (doc && doc.body) {
+            walk(doc.body);
+            return doc.body.innerHTML;
+        }
+        return this.escapeHtml(html);
+    }
+
     getRemoteHtmlNode(url, callback) {
+        let parsed;
+        try {
+            parsed = new URL(String(url ?? ''), window.location.href);
+        } catch (e) {
+            this.toast("无效的请求地址", TYPE_DANGER);
+            return;
+        }
+        // 严格限制仅允许同源 HTTP/HTTPS 请求，防止跨域 HTML/脚本注入
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.origin !== window.location.origin) {
+            this.toast("已拦截非同源弹窗内容请求", TYPE_DANGER);
+            return;
+        }
+
         const loading = this.startLoading()
         $.ajax({
-            url: url,
+            url: parsed.href,
             type: 'GET',
+            dataType: 'text',
             success: (res)=>{
                 this.stopLoading(loading)
-                callback(res)
+                callback(this.sanitizeRemoteHtml(res))
             },
             error: (err)=> {
                 console.error(err)
@@ -2078,7 +2153,7 @@ class Puock {
             try {
                 katex.render(katexText, el)
             } catch (err) {
-                item.html("<span class='err'>" + err)
+                item.empty().append($("<span class='err'></span>").text(String(err)))
             }
         }
     }

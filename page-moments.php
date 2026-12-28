@@ -47,7 +47,7 @@ $pkMomentsIntro = trim(parse_shortcodes(ob_get_clean(), $this));
                     <?php echo $pkMomentsIntro; ?>
                 </div>
             <?php endif; ?>
-            <?php if (!$usePuockMoments && $this->user->hasLogin() && $this->user->pass('contributor', true)): ?>
+            <?php if (!$usePuockMoments && $this->user->hasLogin() && $this->user->pass('editor', true)): ?>
                 <?php if ($this->allow('comment')): ?>
                 <div class="p-block mb20" id="<?php $this->respondId(); ?>">
                     <form method="post" action="<?php $this->commentUrl(); ?>" id="moment-publish-form" data-no-instant role="form">

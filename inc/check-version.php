@@ -222,7 +222,9 @@ function puock_fetch_latest_release_info(bool $forceRefresh = false): ?array
     $apiUrl = 'https://api.github.com/repos/jkjoy/Typecho-Theme-Puock/releases/latest';
     $cacheDir = puock_updater_cache_dir();
     $cacheFile = $cacheDir . '/theme_version.json';
+    $failLockFile = $cacheDir . '/theme_version_fail.touch';
     $cacheTime = 12 * 3600;
+    $failRetryTime = 600; // 失败负缓存 10 分钟，避免 GitHub 不可达时每次进入后台设置页均阻塞 12 秒
 
     $cachedData = null;
     if (is_file($cacheFile)) {
@@ -236,8 +238,13 @@ function puock_fetch_latest_release_info(bool $forceRefresh = false): ?array
         return $cachedData;
     }
 
+    if (!$forceRefresh && is_file($failLockFile) && (time() - (int)@filemtime($failLockFile)) < $failRetryTime) {
+        return $cachedData;
+    }
+
     $resp = puock_updater_http_get($apiUrl, null, 12, 2097152);
     if ($resp['ok'] && $resp['body'] !== '') {
+        @unlink($failLockFile);
         $release = json_decode($resp['body'], true);
         if (is_array($release) && !empty($release['tag_name'])) {
             $tagName = trim((string)$release['tag_name']);
@@ -287,6 +294,7 @@ function puock_fetch_latest_release_info(bool $forceRefresh = false): ?array
             return $info;
         }
     } else {
+        @touch($failLockFile);
         error_log('Failed to fetch release data from ' . $apiUrl . ': ' . ($resp['error'] ?? 'unknown'));
     }
 
@@ -558,14 +566,15 @@ function puock_perform_theme_upgrade(): string
             throw new Exception('下载更新包失败：' . ($dl['error'] ?: '未知错误'));
         }
 
-        // 若 GitHub API 提供 sha256 digest，强制校验文件完整性
+        // 强制要求发行包提供有效的 SHA-256 摘要校验，避免安装未经完整性校验的远程代码包
         $digest = trim((string)($release['digest'] ?? ''));
-        if (str_starts_with($digest, 'sha256:')) {
-            $expectedHash = strtolower(substr($digest, 7));
-            $actualHash = strtolower((string)hash_file('sha256', $zipFile));
-            if (!preg_match('/^[a-f0-9]{64}$/', $expectedHash) || !hash_equals($expectedHash, $actualHash)) {
-                throw new Exception('更新包 SHA-256 完整性校验失败，已中止安装');
-            }
+        if (!str_starts_with($digest, 'sha256:')) {
+            throw new Exception('发行版未提供 SHA-256 完整性摘要，为确保安全已中止自动更新，请前往 GitHub Releases 手动校验后更新');
+        }
+        $expectedHash = strtolower(substr($digest, 7));
+        $actualHash = strtolower((string)hash_file('sha256', $zipFile));
+        if (!preg_match('/^[a-f0-9]{64}$/', $expectedHash) || !hash_equals($expectedHash, $actualHash)) {
+            throw new Exception('更新包 SHA-256 完整性校验失败，已中止安装');
         }
 
         $sourceRoot = puock_updater_extract_zip($zipFile, $extractDir);

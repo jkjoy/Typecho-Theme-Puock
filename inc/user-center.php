@@ -312,6 +312,23 @@ function puock_uc_handle_ajax_action(string $action): array
             return ['code' => 1, 'msg' => '两次输入的新密码不一致', 'data' => null];
         }
 
+        $now = time();
+        $pwFailState = ['count' => 0, 'lock_until' => 0];
+        if (function_exists('puock_get_user_option')) {
+            $rawFail = puock_get_user_option($uid, 'puock_pw_fail');
+            if (is_string($rawFail) && $rawFail !== '') {
+                $decodedFail = json_decode($rawFail, true);
+                if (is_array($decodedFail)) {
+                    $pwFailState['count'] = (int)($decodedFail['count'] ?? 0);
+                    $pwFailState['lock_until'] = (int)($decodedFail['lock_until'] ?? 0);
+                }
+            }
+        }
+        if ($pwFailState['lock_until'] > $now) {
+            $waitMin = max(1, (int)ceil(($pwFailState['lock_until'] - $now) / 60));
+            return ['code' => 1, 'msg' => '当前密码尝试错误次数过多，请 ' . $waitMin . ' 分钟后再试', 'data' => null];
+        }
+
         try {
             $db = Typecho_Db::get();
             $row = $db->fetchRow(
@@ -324,20 +341,50 @@ function puock_uc_handle_ajax_action(string $action): array
                 return ['code' => 1, 'msg' => '无法读取当前账号信息', 'data' => null];
             }
             if (!puock_uc_verify_password($oldPass, (string)$row['password'])) {
+                $failCount = $pwFailState['count'] + 1;
+                $lockUntil = $failCount >= 5 ? ($now + 900) : 0;
+                if (function_exists('puock_set_user_option')) {
+                    puock_set_user_option($uid, 'puock_pw_fail', (string)json_encode([
+                        'count'      => $failCount >= 5 ? 0 : $failCount,
+                        'lock_until' => $lockUntil,
+                    ]));
+                }
                 return ['code' => 1, 'msg' => '当前密码不正确', 'data' => null];
             }
 
+            if (function_exists('puock_delete_user_option')) {
+                puock_delete_user_option($uid, 'puock_pw_fail');
+            }
+
             $newHash = puock_uc_hash_password($newPass);
+            try {
+                $newAuthCode = bin2hex(random_bytes(20));
+            } catch (Throwable $e) {
+                $newAuthCode = sha1(uniqid((string)$uid . '|' . microtime(true), true));
+            }
+
             $db->query(
                 $db->update('table.users')
-                    ->rows(['password' => $newHash])
+                    ->rows([
+                        'password' => $newHash,
+                        'authCode' => $newAuthCode,
+                    ])
                     ->where('uid = ?', $uid)
             );
 
+            // 轮换 authCode 后清理当前会话凭证，确保其他设备或已泄露 Cookie 全部失效
+            if (class_exists('\\Typecho\\Cookie')) {
+                \Typecho\Cookie::delete('__typecho_uid');
+                \Typecho\Cookie::delete('__typecho_authCode');
+            } elseif (class_exists('Typecho_Cookie')) {
+                Typecho_Cookie::delete('__typecho_uid');
+                Typecho_Cookie::delete('__typecho_authCode');
+            }
+
             return [
                 'code' => 0,
-                'msg'  => '密码修改成功',
-                'data' => null,
+                'msg'  => '密码修改成功，请使用新密码重新登录',
+                'data' => ['action' => 'reload'],
             ];
         } catch (Throwable $e) {
             return ['code' => 1, 'msg' => '密码修改失败，请稍后重试', 'data' => null];
@@ -514,7 +561,9 @@ function puock_render_user_center_body($archive, string $currentTab = 'profile',
 
                 <?php elseif ($currentTab === 'security'):
                     $passToken = $security->getToken('puock_uc_password_' . $uid);
-                    $emailVerified = function_exists('puock_is_user_email_verified') ? puock_is_user_email_verified($user) : false;
+                    $emailVerified = function_exists('puock_is_user_email_verified')
+                        ? puock_is_user_email_verified($uid, (string)($userRow['mail'] ?? ''))
+                        : false;
                     ?>
                     <div class="uc-list-item mb15 d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div>

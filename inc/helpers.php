@@ -1051,6 +1051,119 @@ function puock_moment_split_text_and_images($rawContent)
 }
 
 /**
+ * 使用 DOM 白名单进一步净化瞬间 HTML（移除危险标签、事件属性与前端交互触发类/data-* 属性）
+ */
+function puock_sanitize_moment_html(string $html): string
+{
+    if ($html === '' || !class_exists('DOMDocument')) {
+        return $html;
+    }
+
+    $allowedTags = [
+        'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'del', 'mark', 'small', 'sub', 'sup',
+        'span', 'a', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'hr',
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+    ];
+    $dropEntireTags = ['script', 'style', 'iframe', 'object', 'embed', 'applet', 'svg', 'math', 'form', 'template', 'link', 'meta', 'base'];
+
+    $prevLibxml = libxml_use_internal_errors(true);
+    try {
+        $dom = new DOMDocument('1.0', 'UTF-8');
+        $wrapped = '<?xml encoding="UTF-8"><div id="pk-moment-sanitize-root">' . $html . '</div>';
+        if (!$dom->loadHTML($wrapped, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NONET)) {
+            return htmlspecialchars(strip_tags($html), ENT_QUOTES, 'UTF-8');
+        }
+        $root = $dom->getElementById('pk-moment-sanitize-root');
+        if (!$root) {
+            return htmlspecialchars(strip_tags($html), ENT_QUOTES, 'UTF-8');
+        }
+
+        $cleanNode = null;
+        $cleanNode = static function (DOMNode $node) use (&$cleanNode, $allowedTags, $dropEntireTags): void {
+            $children = [];
+            foreach ($node->childNodes as $child) {
+                $children[] = $child;
+            }
+            foreach ($children as $child) {
+                if ($child instanceof DOMComment) {
+                    $node->removeChild($child);
+                    continue;
+                }
+                if (!($child instanceof DOMElement)) {
+                    continue;
+                }
+                $tag = strtolower($child->tagName);
+                if (in_array($tag, $dropEntireTags, true)) {
+                    $node->removeChild($child);
+                    continue;
+                }
+                $cleanNode($child);
+                if (!in_array($tag, $allowedTags, true)) {
+                    // 保留纯文本子内容并解包不允许的标签
+                    while ($child->firstChild) {
+                        $node->insertBefore($child->firstChild, $child);
+                    }
+                    $node->removeChild($child);
+                    continue;
+                }
+
+                $attrsToRemove = [];
+                if ($child->hasAttributes()) {
+                    foreach ($child->attributes as $attr) {
+                        $attrName = strtolower($attr->name);
+                        $attrVal = (string)$attr->value;
+                        if ($tag === 'a' && in_array($attrName, ['href', 'title', 'target', 'rel'], true)) {
+                            if ($attrName === 'href') {
+                                $safeHref = puock_sanitize_link_url($attrVal, true);
+                                if ($safeHref === '' && !str_starts_with(trim($attrVal), '#')) {
+                                    $attrsToRemove[] = $attr->name;
+                                } else {
+                                    $child->setAttribute('href', $safeHref !== '' ? $safeHref : trim($attrVal));
+                                }
+                            } elseif ($attrName === 'target' && !in_array(strtolower($attrVal), ['_blank', '_self'], true)) {
+                                $attrsToRemove[] = $attr->name;
+                            }
+                            continue;
+                        }
+                        if ($attrName === 'class' && in_array($tag, ['code', 'pre'], true)) {
+                            $safeCls = [];
+                            foreach (preg_split('/\s+/', trim($attrVal), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $cls) {
+                                if (preg_match('/^language-[a-zA-Z0-9_+-]+$/', $cls)) {
+                                    $safeCls[] = $cls;
+                                }
+                            }
+                            if (empty($safeCls)) {
+                                $attrsToRemove[] = $attr->name;
+                            } else {
+                                $child->setAttribute('class', implode(' ', $safeCls));
+                            }
+                            continue;
+                        }
+                        $attrsToRemove[] = $attr->name;
+                    }
+                }
+                foreach ($attrsToRemove as $rmName) {
+                    $child->removeAttribute($rmName);
+                }
+            }
+        };
+
+        $cleanNode($root);
+
+        $out = '';
+        foreach ($root->childNodes as $child) {
+            $out .= $dom->saveHTML($child);
+        }
+        return $out;
+    } catch (Throwable $e) {
+        return htmlspecialchars(strip_tags($html), ENT_QUOTES, 'UTF-8');
+    } finally {
+        libxml_clear_errors();
+        libxml_use_internal_errors($prevLibxml);
+    }
+}
+
+/**
  * 将瞬间文本转换为安全 HTML
  */
 function puock_moment_content_to_html($text)
@@ -1063,9 +1176,11 @@ function puock_moment_content_to_html($text)
     if (class_exists('\Utils\Markdown')) {
         $html = \Utils\Markdown::convert($text);
         $html = Typecho_Common::removeXSS($html);
+        $html = puock_sanitize_moment_html($html);
     } elseif (class_exists('Markdown') && method_exists('Markdown', 'convert')) {
         $html = Markdown::convert($text);
         $html = Typecho_Common::removeXSS($html);
+        $html = puock_sanitize_moment_html($html);
     } else {
         $html = '<p>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) . '</p>';
     }
@@ -1157,7 +1272,7 @@ function puock_fetch_comment_moments($cid, $limit = 10, $page = 1, $ownerId = 0)
     try {
         $db = Typecho_Db::get();
 
-        // 仅允许站点作者/编辑/贡献者（及页面所有者）的顶层公开评论作为瞬间，防止普通关注者刷入时光圈
+        // 仅允许站点管理员/编辑（及页面所有者）的顶层公开评论作为瞬间，防止低权限角色绕过审核直发内容
         $allowedUids = [];
         if ($ownerId > 0) {
             $allowedUids[] = $ownerId;
@@ -1165,7 +1280,7 @@ function puock_fetch_comment_moments($cid, $limit = 10, $page = 1, $ownerId = 0)
         $staffRows = $db->fetchAll(
             $db->select('uid', 'name', 'screenName', 'mail', 'group')
                 ->from('table.users')
-                ->where('group IN ?', ['administrator', 'editor', 'contributor'])
+                ->where('group IN ?', ['administrator', 'editor'])
         );
         $userMap = [];
         foreach ($staffRows as $u) {

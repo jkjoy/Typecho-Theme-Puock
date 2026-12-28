@@ -10,20 +10,32 @@
 	
 	            function ensureDefaultPolicy(win) {
 	                if (!win || !win.trustedTypes || !win.trustedTypes.createPolicy) return;
+	                var policyRules = {
+	                    createHTML: function (input) {
+	                        var str = String(input == null ? '' : input);
+	                        // 阻断经由 innerHTML 等 DOM 注入点写入的 <script> 标签
+	                        return str.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+	                    },
+	                    createScript: function (input) {
+	                        return String(input == null ? '' : input);
+	                    },
+	                    createScriptURL: function (input) {
+	                        var raw = String(input == null ? '' : input).trim();
+	                        try {
+	                            var parsed = new URL(raw, win.location.href);
+	                            if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === win.location.origin) {
+	                                return parsed.href;
+	                            }
+	                        } catch (e) {}
+	                        throw new TypeError('Blocked untrusted script URL: ' + raw);
+	                    }
+	                };
 	                try {
-	                    win.trustedTypes.createPolicy('default', {
-	                        createHTML: function (input) { return input; },
-	                        createScript: function (input) { return input; },
-	                        createScriptURL: function (input) { return input; }
-	                    }, { allowDuplicates: true });
+	                    win.trustedTypes.createPolicy('default', policyRules, { allowDuplicates: true });
 	                    return;
 	                } catch (e) {}
 	                try {
-	                    win.trustedTypes.createPolicy('default', {
-	                        createHTML: function (input) { return input; },
-	                        createScript: function (input) { return input; },
-	                        createScriptURL: function (input) { return input; }
-	                    });
+	                    win.trustedTypes.createPolicy('default', policyRules);
 	                } catch (e) {}
 	            }
 	            try {

@@ -18,21 +18,35 @@ function get_post_view($archive) {
     $cid = (int)$archive->cid;
     $db = Typecho_Db::get();
     $prefix = $db->getPrefix();
-    $sample = $db->fetchRow($db->select()->from('table.contents')->limit(1));
-    if (is_array($sample) && !array_key_exists('views', $sample)) {
-        $db->query('ALTER TABLE `' . $prefix . 'contents` ADD `views` INT(10) DEFAULT 0;');
-        echo 0;
-        return;
+    static $viewsColChecked = false;
+    if (!$viewsColChecked) {
+        $sample = $db->fetchRow($db->select()->from('table.contents')->limit(1));
+        if (is_array($sample) && !array_key_exists('views', $sample)) {
+            $db->query('ALTER TABLE `' . $prefix . 'contents` ADD `views` INT(10) DEFAULT 0;');
+            $viewsColChecked = true;
+            echo 0;
+            return;
+        }
+        $viewsColChecked = true;
     }
     $row = $db->fetchRow($db->select('views')->from('table.contents')->where('cid = ?', $cid));
     if ($row && $archive->is('single')) {
         $views = Typecho_Cookie::get('extend_contents_views');
-        $views = empty($views) ? array() : array_map('intval', explode(',', $views));
+        $views = empty($views)
+            ? array()
+            : array_values(array_filter(array_map('intval', explode(',', (string)$views)), static function ($v) {
+                return $v > 0;
+            }));
         if (!in_array($cid, $views, true)) {
             $currentViews = isset($row['views']) ? (int)$row['views'] : 0;
             $db->query($db->update('table.contents')->rows(array('views' => $currentViews + 1))->where('cid = ?', $cid));
             $views[] = $cid;
-            Typecho_Cookie::set('extend_contents_views', implode(',', array_unique($views))); //记录查看cookie
+            $views = array_values(array_unique($views));
+            // 限制 Cookie 记录上限，防止 Cookie 膨胀触发 HTTP 400
+            if (count($views) > 100) {
+                $views = array_slice($views, -100);
+            }
+            Typecho_Cookie::set('extend_contents_views', implode(',', $views));
         }
     }
     echo (int)($row['views'] ?? 0);
@@ -46,11 +60,16 @@ function get_post_like($archive) {
     $cid = (int)$archive->cid;
     $db = Typecho_Db::get();
     $prefix = $db->getPrefix();
-    $sample = $db->fetchRow($db->select()->from('table.contents')->limit(1));
-    if (is_array($sample) && !array_key_exists('likes', $sample)) {
-        $db->query('ALTER TABLE `' . $prefix . 'contents` ADD `likes` INT(10) DEFAULT 0;');
-        echo 0;
-        return;
+    static $likesColChecked = false;
+    if (!$likesColChecked) {
+        $sample = $db->fetchRow($db->select()->from('table.contents')->limit(1));
+        if (is_array($sample) && !array_key_exists('likes', $sample)) {
+            $db->query('ALTER TABLE `' . $prefix . 'contents` ADD `likes` INT(10) DEFAULT 0;');
+            $likesColChecked = true;
+            echo 0;
+            return;
+        }
+        $likesColChecked = true;
     }
     $row = $db->fetchRow($db->select('likes')->from('table.contents')->where('cid = ?', $cid));
     echo (int)($row['likes'] ?? 0);

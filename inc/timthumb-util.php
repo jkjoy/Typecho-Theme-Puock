@@ -14,6 +14,14 @@ function puock_timthumb_protect_cache_dir(string $dir): void
     if (!is_file($indexHtml)) {
         @file_put_contents($indexHtml, '', LOCK_EX);
     }
+    $webConfig = $dir . DIRECTORY_SEPARATOR . 'web.config';
+    if (!is_file($webConfig)) {
+        @file_put_contents(
+            $webConfig,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration>\n  <system.webServer>\n    <authorization>\n      <deny users=\"*\" />\n    </authorization>\n  </system.webServer>\n</configuration>\n",
+            LOCK_EX
+        );
+    }
 }
 
 function puock_timthumb_cache_dir(): string

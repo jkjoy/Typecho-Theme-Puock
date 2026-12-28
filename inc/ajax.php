@@ -127,14 +127,22 @@ if (!defined('__TYPECHO_ADMIN__') && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POS
     );
     if ($row) {
         $likes = Typecho_Cookie::get('extend_contents_likes');
-        $likesArr = $likes ? array_map('intval', explode(',', $likes)) : [];
+        $likesArr = $likes
+            ? array_values(array_filter(array_map('intval', explode(',', (string)$likes)), static function ($v) {
+                return $v > 0;
+            }))
+            : [];
         if (!in_array($cid, $likesArr, true)) {
             // 更新点赞数
             $currentLikes = isset($row['likes']) ? (int)$row['likes'] : 0;
             $newLikes = $currentLikes + 1;
             $db->query($db->update('table.contents')->rows(['likes' => $newLikes])->where('cid = ?', $cid));
             $likesArr[] = $cid;
-            Typecho_Cookie::set('extend_contents_likes', implode(',', array_unique($likesArr)));
+            $likesArr = array_values(array_unique($likesArr));
+            if (count($likesArr) > 100) {
+                $likesArr = array_slice($likesArr, -100);
+            }
+            Typecho_Cookie::set('extend_contents_likes', implode(',', $likesArr));
             echo json_encode(['success' => true, 'likes' => $newLikes]);
         } else {
             $currentLikes = isset($row['likes']) ? (int)$row['likes'] : 0;

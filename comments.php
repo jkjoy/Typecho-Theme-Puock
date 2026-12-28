@@ -236,6 +236,11 @@ $pkUcProfileHref = function_exists('puock_get_user_center_url') ? puock_get_user
                     $authorNameEsc = htmlspecialchars($authorName, ENT_QUOTES, 'UTF-8');
 
                     $authorUrl = trim((string)($comments->url ?? ''));
+                    if ($authorUrl !== '' && function_exists('puock_sanitize_link_url')) {
+                        $authorUrl = puock_sanitize_link_url($authorUrl, false);
+                    } elseif ($authorUrl !== '' && !preg_match('#^https?://[^\s<>"\']+$#i', $authorUrl)) {
+                        $authorUrl = '';
+                    }
                     if ($authorUrl !== '' && $authorLinkGo && function_exists('puock_is_external_url') && function_exists('puock_go_build_url') && puock_is_external_url($authorUrl)) {
                         $authorUrl = puock_go_build_url($authorUrl);
                     }

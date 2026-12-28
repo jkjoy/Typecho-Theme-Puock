@@ -754,15 +754,15 @@ function puock_sc_safe_class($classes): string
 }
 
 /**
- * 校验下载/媒体/按钮链接安全性（仅允许 http/https 或站内相对路径）
+ * 校验下载/媒体/按钮链接安全性（仅允许 http/https、协议相对 // 或单斜杠站内路径，拒绝反斜杠与控制字符）
  */
 function puock_is_safe_download_url($url)
 {
     $url = trim((string)$url);
-    if ($url === '' || preg_match('/[\x00-\x1F\x7F]/', $url)) {
+    if ($url === '' || preg_match('/[\x00-\x1F\x7F\s\\\\]/', $url)) {
         return false;
     }
-    if (preg_match('#^//#', $url)) {
+    if (preg_match('#^//[a-z0-9.-]+(?::\d+)?(?:/|$)#i', $url)) {
         return true;
     }
     if (preg_match('#^[a-z][a-z0-9+.-]*:#i', $url)) {
@@ -773,7 +773,8 @@ function puock_is_safe_download_url($url)
         $scheme = strtolower((string)($parts['scheme'] ?? ''));
         return in_array($scheme, ['http', 'https'], true) && filter_var($url, FILTER_VALIDATE_URL) !== false;
     }
-    return true;
+    // 站内相对路径仅允许以单斜杠 /、./、../ 或 # 开头
+    return (bool)preg_match('~^(?:/(?!/)|\.\.?/|#)~', $url);
 }
 
 /**
@@ -823,7 +824,91 @@ function puock_pass_cookie_secret(): string
 }
 
 /**
- * 在 themeInit 阶段记录用户提交的 [password] 短代码口令到签名 Cookie（避免 headers already sent）
+ * [password] 短代码防暴力破解限流存储路径（按客户端 IP + cid 隔离）
+ */
+function puock_pass_rate_limit_file(int $cid): string
+{
+    $baseDir = function_exists('puock_timthumb_cache_dir')
+        ? puock_timthumb_cache_dir()
+        : rtrim((string)sys_get_temp_dir(), '/\\');
+    $rlDir = $baseDir . DIRECTORY_SEPARATOR . 'puock-pass-rl';
+    if (!is_dir($rlDir)) {
+        @mkdir($rlDir, 0750, true);
+    }
+    $ip = trim((string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+    $key = hash_hmac('sha256', $ip . '|' . $cid, puock_pass_cookie_secret());
+    return $rlDir . DIRECTORY_SEPARATOR . $key . '.json';
+}
+
+function puock_pass_rate_limit_get_wait(int $cid): int
+{
+    if ($cid <= 0) {
+        return 0;
+    }
+    $file = puock_pass_rate_limit_file($cid);
+    if (!is_file($file)) {
+        return 0;
+    }
+    $raw = @file_get_contents($file);
+    $data = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_array($data)) {
+        return 0;
+    }
+    $lockUntil = (int)($data['lock_until'] ?? 0);
+    $now = time();
+    if ($lockUntil > $now) {
+        return $lockUntil - $now;
+    }
+    return 0;
+}
+
+function puock_pass_rate_limit_record_failure(int $cid): int
+{
+    if ($cid <= 0) {
+        return 0;
+    }
+    $file = puock_pass_rate_limit_file($cid);
+    $now = time();
+    $fh = @fopen($file, 'c+');
+    if (!$fh) {
+        return 0;
+    }
+    $wait = 0;
+    if (@flock($fh, LOCK_EX)) {
+        $raw = stream_get_contents($fh);
+        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        if (!is_array($data) || ($now - (int)($data['first_at'] ?? 0)) > 600) {
+            $data = ['count' => 0, 'first_at' => $now, 'lock_until' => 0];
+        }
+        $data['count'] = (int)($data['count'] ?? 0) + 1;
+        if ($data['count'] >= 5) {
+            $data['lock_until'] = $now + 600;
+            $data['count'] = 0;
+            $wait = 600;
+        }
+        ftruncate($fh, 0);
+        rewind($fh);
+        fwrite($fh, (string)json_encode($data));
+        fflush($fh);
+        @flock($fh, LOCK_UN);
+    }
+    fclose($fh);
+    return $wait;
+}
+
+function puock_pass_rate_limit_clear(int $cid): void
+{
+    if ($cid <= 0) {
+        return;
+    }
+    $file = puock_pass_rate_limit_file($cid);
+    if (is_file($file)) {
+        @unlink($file);
+    }
+}
+
+/**
+ * 在 themeInit 阶段记录用户提交的 [password] 短代码口令到签名 Cookie（强制 POST + CSRF + 限流）
  */
 function puock_capture_password_shortcode_submit($archive): void
 {
@@ -845,8 +930,30 @@ function puock_capture_password_shortcode_submit($archive): void
         return;
     }
 
-    $GLOBALS['puock_submitted_pass'] = $submitted;
     $GLOBALS['puock_submitted_pass_block'] = isset($_POST['pk_sc_block']) ? (int)$_POST['pk_sc_block'] : 0;
+
+    // CSRF 令牌校验
+    $token = isset($_POST['pk_sc_pass_token']) ? (string)$_POST['pk_sc_pass_token'] : '';
+    try {
+        $security = Typecho_Widget::widget('Widget_Security');
+        $expectedToken = $security->getToken('puock_sc_pass_' . $cid);
+        if ($token === '' || !hash_equals($expectedToken, $token)) {
+            $GLOBALS['puock_pass_error_msg'] = '验证请求已过期，请刷新页面后重试';
+            return;
+        }
+    } catch (Throwable $e) {
+        return;
+    }
+
+    // 防爆破限流检查
+    $waitSec = puock_pass_rate_limit_get_wait($cid);
+    if ($waitSec > 0) {
+        $waitMin = max(1, (int)ceil($waitSec / 60));
+        $GLOBALS['puock_pass_error_msg'] = '密码尝试错误次数过多，请 ' . $waitMin . ' 分钟后再试';
+        return;
+    }
+
+    $GLOBALS['puock_submitted_pass'] = $submitted;
 
     $passHash = substr(hash('sha256', $submitted), 0, 16);
     $sig = substr(hash_hmac('sha256', $cid . '|' . $passHash, puock_pass_cookie_secret()), 0, 24);
@@ -986,17 +1093,21 @@ function puock_can_view_reply($widget)
             return true;
         }
         $mail = trim((string)($user->mail ?? ''));
+        // 仅当当前邮箱已完成所有权验证时才允许按 mail 匹配访客评论，防止登录用户改绑他人邮箱绕过 [reply]
+        $mailVerified = $uid > 0 && $mail !== '' && puock_is_user_email_verified($uid, $mail);
         $query = $db->select('coid')->from('table.comments')
             ->where('cid = ?', $cid)
             ->where('status = ?', 'approved');
-        if ($uid > 0 && $mail !== '') {
+        if ($uid > 0 && $mailVerified) {
             $query->where('(authorId = ? OR mail = ?)', $uid, $mail);
         } elseif ($uid > 0) {
             $query->where('authorId = ?', $uid);
         } else {
-            $query->where('mail = ?', $mail);
+            $query = null;
         }
-        return (bool)$db->fetchRow($query->limit(1));
+        if ($query !== null && $db->fetchRow($query->limit(1))) {
+            return true;
+        }
     }
 
     $rawCookie = isset($_COOKIE['puock_reply_tokens']) ? (string)$_COOKIE['puock_reply_tokens'] : '';
@@ -1413,7 +1524,7 @@ function puock_can_view_login_email($widget = null): bool
 }
 
 /**
- * 判断当前访客是否可查看 [password] 短代码内容
+ * 判断当前访客是否可查看 [password] 短代码内容（仅接受经 themeInit CSRF/限流校验的 POST 口令或签名 Cookie）
  */
 function puock_can_view_password($widget, string $expectedPass, int $blockIndex, bool &$isWrongAttempt): bool
 {
@@ -1434,19 +1545,25 @@ function puock_can_view_password($widget, string $expectedPass, int $blockIndex,
     $submitted = null;
     if (isset($GLOBALS['puock_submitted_pass']) && is_string($GLOBALS['puock_submitted_pass'])) {
         $submitted = $GLOBALS['puock_submitted_pass'];
-    } elseif (isset($_POST['pk_sc_pass']) && is_string($_POST['pk_sc_pass'])) {
-        $submitted = trim($_POST['pk_sc_pass']);
-    } elseif (isset($_REQUEST['pass']) && is_string($_REQUEST['pass'])) {
-        $submitted = trim($_REQUEST['pass']);
     }
 
     if ($submitted !== null && $submitted !== '') {
         if ($expectedPass !== '' && hash_equals($expectedPass, $submitted)) {
+            puock_pass_rate_limit_clear($cid);
             return true;
         }
-        $submittedBlock = (int)($GLOBALS['puock_submitted_pass_block'] ?? ($_POST['pk_sc_block'] ?? 0));
+        $submittedBlock = (int)($GLOBALS['puock_submitted_pass_block'] ?? 0);
         if ($submittedBlock === 0 || $submittedBlock === $blockIndex) {
             $isWrongAttempt = true;
+            static $recordedFailKey = '';
+            $reqKey = $cid . ':' . $blockIndex;
+            if ($recordedFailKey !== $reqKey) {
+                $recordedFailKey = $reqKey;
+                $waitSec = puock_pass_rate_limit_record_failure($cid);
+                if ($waitSec > 0) {
+                    $GLOBALS['puock_pass_error_msg'] = '密码尝试错误次数过多，请 ' . max(1, (int)ceil($waitSec / 60)) . ' 分钟后再试';
+                }
+            }
         }
     }
 
@@ -2013,8 +2130,24 @@ class ContentFilter {
                     $actionUrl = (string)($_SERVER['REQUEST_URI'] ?? '');
                 }
 
+                $cid = (is_object($widget) && isset($widget->cid)) ? (int)$widget->cid : 0;
+                $passCsrfToken = '';
+                if ($cid > 0) {
+                    try {
+                        $passCsrfToken = (string)Typecho_Widget::widget('Widget_Security')->getToken('puock_sc_pass_' . $cid);
+                    } catch (Throwable $e) {
+                    }
+                }
+
+                $submittedBlock = (int)($GLOBALS['puock_submitted_pass_block'] ?? 0);
+                $passErrMsg = (!empty($GLOBALS['puock_pass_error_msg']) && ($submittedBlock === 0 || $submittedBlock === $curBlock))
+                    ? (string)$GLOBALS['puock_pass_error_msg']
+                    : '';
+
                 $info = '<p class="fs14 c-sub mb-2"><i class="fa-regular fa-eye"></i>&nbsp;' . htmlspecialchars($desc, ENT_QUOTES, 'UTF-8') . '</p>';
-                if ($isWrong) {
+                if ($passErrMsg !== '') {
+                    $info .= '<p class="fs14 text-danger mb-2"><i class="fa-solid fa-triangle-exclamation"></i>&nbsp;' . htmlspecialchars($passErrMsg, ENT_QUOTES, 'UTF-8') . '</p>';
+                } elseif ($isWrong) {
                     $info .= '<p class="fs14 text-danger mb-2"><i class="fa-solid fa-triangle-exclamation"></i>&nbsp;您的密码输入错误，请核对后重新输入</p>';
                 }
 
@@ -2022,6 +2155,7 @@ class ContentFilter {
                     . $info
                     . '<form action="' . htmlspecialchars($actionUrl, ENT_QUOTES, 'UTF-8') . '" method="post" data-no-instant>'
                     . '<input type="hidden" name="pk_sc_block" value="' . $curBlock . '" />'
+                    . '<input type="hidden" name="pk_sc_pass_token" value="' . htmlspecialchars($passCsrfToken, ENT_QUOTES, 'UTF-8') . '" />'
                     . '<div class="row">'
                     . '<div class="col-8 col-md-10"><input type="password" placeholder="请输入密码" required class="form-control form-control-sm" name="pk_sc_pass" /></div>'
                     . '<div class="col-4 col-md-2 pl-0 ps-0"><button type="submit" class="btn btn-sm btn-primary w-100">立即查看</button></div>'

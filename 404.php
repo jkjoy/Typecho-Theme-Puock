@@ -27,7 +27,7 @@ document.addEventListener('DOMContentLoaded', function() {
         countdown--; 
         if (countdown < 0) {
             // 倒计时结束，跳转到首页
-            var homeUrl = "<?php $this->options->siteUrl(); ?>";
+            var homeUrl = <?php echo json_encode((string)$this->options->siteUrl, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
             
             if (isPjax) {
                 // 使用 PJAX 方式跳转

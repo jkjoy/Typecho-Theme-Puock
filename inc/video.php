@@ -93,11 +93,21 @@ class VideoParser {
     }
 
     /**
-     * 提取视频信息
+     * 提取视频信息（严格校验平台域名与 videoId 字符集，防止路径或参数注入）
      */
     private static function extractVideoInfo($url) {
+        $url = trim((string)$url);
+        $parts = @parse_url($url);
+        if (!is_array($parts)) {
+            return null;
+        }
+        $host = strtolower((string)($parts['host'] ?? ''));
+
         // YouTube
-        if (preg_match('/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([^&\n?#]+)/i', $url, $matches)) {
+        if (
+            ($host === 'youtu.be' || preg_match('/(^|\.)youtube\.com$/', $host))
+            && preg_match('/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([A-Za-z0-9_-]{6,32})(?:[&#?\/]|$)/i', $url, $matches)
+        ) {
             return [
                 'platform' => 'youtube',
                 'videoId' => $matches[1]
@@ -105,7 +115,10 @@ class VideoParser {
         }
 
         // Bilibili - BV号
-        if (preg_match('/bilibili\.com\/video\/(BV\w+)/i', $url, $matches)) {
+        if (
+            preg_match('/(^|\.)bilibili\.com$/', $host)
+            && preg_match('/bilibili\.com\/video\/(BV[A-Za-z0-9]{8,20})(?:[\/?#]|$)/i', $url, $matches)
+        ) {
             return [
                 'platform' => 'bilibili',
                 'videoId' => $matches[1]
@@ -113,7 +126,10 @@ class VideoParser {
         }
 
         // Bilibili - AV号
-        if (preg_match('/bilibili\.com\/video\/(av\d+)/i', $url, $matches)) {
+        if (
+            preg_match('/(^|\.)bilibili\.com$/', $host)
+            && preg_match('/bilibili\.com\/video\/(av\d{1,15})(?:[\/?#]|$)/i', $url, $matches)
+        ) {
             return [
                 'platform' => 'bilibili',
                 'videoId' => $matches[1]
@@ -121,7 +137,10 @@ class VideoParser {
         }
 
         // 优酷
-        if (preg_match('/v\.youku\.com\/v_show\/id_(.+)\.html/i', $url, $matches)) {
+        if (
+            $host === 'v.youku.com'
+            && preg_match('/v\.youku\.com\/v_show\/id_([A-Za-z0-9_=+-]{6,64})\.html(?:[?#]|$)/i', $url, $matches)
+        ) {
             return [
                 'platform' => 'youku',
                 'videoId' => $matches[1]
@@ -135,16 +154,19 @@ class VideoParser {
      * 生成播放器HTML
      */
     private static function generatePlayer($videoInfo) {
-        $platform = $videoInfo['platform'];
-        $videoId = $videoInfo['videoId'];
+        $platform = preg_replace('/[^a-z]/', '', strtolower((string)$videoInfo['platform']));
+        $videoId = (string)$videoInfo['videoId'];
         $embedUrl = self::getEmbedUrl($platform, $videoId);
+        if ($embedUrl === '') {
+            return '';
+        }
 
         $platformLabel = strtoupper($platform);
 
         $html = '<div class="video-player-wrapper">';
-        $html .= '<div class="platform-label label-' . $platform . '">' . $platformLabel . '</div>';
-        $html .= '<div class="player-container ' . $platform . '">';
-        $html .= '<iframe src="' . htmlspecialchars($embedUrl) . '" ';
+        $html .= '<div class="platform-label label-' . htmlspecialchars($platform, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($platformLabel, ENT_QUOTES, 'UTF-8') . '</div>';
+        $html .= '<div class="player-container ' . htmlspecialchars($platform, ENT_QUOTES, 'UTF-8') . '">';
+        $html .= '<iframe src="' . htmlspecialchars($embedUrl, ENT_QUOTES, 'UTF-8') . '" ';
         $html .= 'allowfullscreen ';
         $html .= 'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" ';
         $html .= 'style="width: 100%; height: 500px; border: none;">';
@@ -159,13 +181,17 @@ class VideoParser {
      * 获取嵌入URL
      */
     private static function getEmbedUrl($platform, $videoId) {
+        $encodedId = rawurlencode((string)$videoId);
         switch($platform) {
             case 'youtube':
-                return 'https://www.youtube.com/embed/' . $videoId;
+                return 'https://www.youtube.com/embed/' . $encodedId;
             case 'bilibili':
-                return '//www.bilibili.com/blackboard/html5mobileplayer.html?bvid=' . $videoId . '&high_quality=1';
+                if (preg_match('/^av(\d+)$/i', (string)$videoId, $m)) {
+                    return 'https://player.bilibili.com/player.html?aid=' . $m[1] . '&high_quality=1&danmaku=0';
+                }
+                return 'https://player.bilibili.com/player.html?bvid=' . $encodedId . '&high_quality=1&danmaku=0';
             case 'youku':
-                return 'https://player.youku.com/embed/' . $videoId;
+                return 'https://player.youku.com/embed/' . $encodedId;
             default:
                 return '';
         }
